@@ -384,7 +384,23 @@ fn exhaust(
     retry: &str,
     ts: i64,
 ) -> Result<Outcome, String> {
-    let detail = format!("全渠道失败，最后一条：{retry}：{err}；本机通知已在到点时送达");
+    let detail = format!("全渠道失败，最后一条：{retry}：{err}；本机通知在到点时已尝试");
+    // 先把「这个渠道失败了」如实记下来（带渠道名），否则发送记录里只剩两条
+    // channel 为空、看起来都成功的行，等于把失败藏起来。
+    {
+        let state = app.state::<AppState>();
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        db::log_event(
+            &conn,
+            ts,
+            Some(job.channel.channel.id),
+            Some(job.occurrence_id),
+            "failed",
+            err.http_code,
+            Some(&format!("{retry}：{err}；没有可降级的渠道")),
+        )
+        .map_err(|e| e.to_string())?;
+    }
     FAILURES.fetch_add(1, Ordering::Relaxed);
     eprintln!(
         "[ringtone] 全渠道失败（本机通知已送达）：{}（{}）",

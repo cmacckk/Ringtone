@@ -174,7 +174,25 @@ pub fn delete_tasks(state: State<'_, AppState>, ids: Vec<i64>) -> Result<usize, 
         return Err("没有指定要删除的任务".to_string());
     }
     let conn = state.conn.lock().map_err(err)?;
-    db::delete_many(&conn, &ids).map_err(err)
+    let root = state.root.lock().map_err(err)?.clone();
+    // 先记下附件路径（CASCADE 删完行就查不到了），删完再逐个删文件。
+    let mut files: Vec<PathBuf> = Vec::new();
+    for id in &ids {
+        for a in db::list_attachments(&conn, *id).map_err(err)? {
+            files.push(root.join(a.rel_path));
+        }
+    }
+    let n = db::delete_many(&conn, &ids).map_err(err)?;
+    for f in &files {
+        if let Err(e) = std::fs::remove_file(f) {
+            eprintln!("[ringtone] 附件删除失败（{}）：{e}", f.display());
+        }
+        // 目录空了顺手删掉（remove_dir 只删空目录，不会误删别的）
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+    Ok(n)
 }
 
 /// 勾选「完成本次」：只完成 `day` 这一天，重复系列继续。
@@ -193,7 +211,17 @@ pub fn set_occurrence_done(
     let conn = state.conn.lock().map_err(err)?;
     let required = db::done_note_required(&conn).map_err(err)?;
     validate_done_note(required, done, &note)?;
-    db::set_occurrence_done(&conn, task_id, &day, done, &note).map_err(err)?;
+    let n = db::set_occurrence_done(&conn, task_id, &day, done, &note).map_err(err)?;
+    validate_occurrence_result(n, done)?;
+    Ok(())
+}
+
+/// 「完成本次」返回 0 行时是错误：通常是这条任务没定时刻（生成不了实例）。
+/// 静默返回会让弹框照常关掉、结果直接蒸发。
+pub(crate) fn validate_occurrence_result(n: usize, done: bool) -> Result<(), String> {
+    if done && n == 0 {
+        return Err("这条提醒没有具体时刻，记不了完成：先给它加个时间再勾".to_string());
+    }
     Ok(())
 }
 
@@ -743,19 +771,25 @@ pub fn workspace_set(
         return Ok(workspace::info(&target, false, previous));
     }
 
+    let old = root.clone();
     if migrate || !check.has_db {
-        workspace::migrate(&mut conn, &root, &target)?;
+        // 只复制，不动当前连接：指针写成功之后才切
+        workspace::migrate(&conn, &root, &target)?;
     } else {
-        let fresh = Connection::open(target.join("ringtone.db"))
-            .map_err(|e| format!("打开目标数据库失败：{e}"))?;
-        db::migrate(&fresh).map_err(err)?;
-        *conn = fresh;
         workspace::ensure_layout(&target)?;
     }
 
-    let old = root.clone();
+    // 顺序很关键：指针 + 设置先成功，再换连接与 root。
+    // 反过来的话，指针写失败会留下「连接=新库 / root+指针=旧目录」的分裂状态。
     workspace::write_pointer(&app, &target, Some(&old))?;
     db::setting_set(&conn, "workspace.path", &target.to_string_lossy()).map_err(err)?;
+
+    // 统一走 db::open：WAL + foreign_keys=ON 都是按连接生效的，
+    // 裸 Connection::open 会让 ON DELETE CASCADE 从这一刻起全部失效。
+    let fresh =
+        db::open(&target.join("ringtone.db")).map_err(|e| format!("打开新数据库失败：{e}"))?;
+    db::migrate(&fresh).map_err(err)?;
+    *conn = fresh;
     *root = target.clone();
 
     println!(
@@ -930,5 +964,18 @@ mod tests {
         assert!(src.exists(), "原文件不能被移动或删除");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn occurrence_done_zero_is_an_error() {
+        assert!(
+            super::validate_occurrence_result(0, true).is_err(),
+            "没时刻的任务不能静默成功"
+        );
+        assert!(super::validate_occurrence_result(1, true).is_ok());
+        assert!(
+            super::validate_occurrence_result(0, false).is_ok(),
+            "取消勾选 0 行不算错"
+        );
     }
 }

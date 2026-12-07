@@ -112,7 +112,10 @@ pub fn write_pointer(app: &AppHandle, root: &Path, previous: Option<&Path>) -> R
         "version": 1,
     });
     let text = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
-    std::fs::write(&file, text).map_err(|e| format!("写工作区指针失败：{e}"))
+    // 先写临时文件再 rename：断电/被杀不会留下半截 JSON（那会让下次启动读不到工作区）。
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("写工作区指针失败：{e}"))?;
+    std::fs::rename(&tmp, &file).map_err(|e| format!("替换工作区指针失败：{e}"))
 }
 
 /// 解析当前工作区：环境变量 → 指针 → 系统默认目录（首次运行）。
@@ -123,7 +126,15 @@ pub fn resolve(app: &AppHandle) -> Result<Resolved, String> {
             first_run: false,
         });
     }
-    if let Some((root, _)) = read_pointer(app)? {
+    // 指针损坏不能让应用起不来：退回默认目录并让用户重新选一次。
+    let pointer = match read_pointer(app) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[ringtone] 工作区指针读不了，先用默认目录：{e}");
+            None
+        }
+    };
+    if let Some((root, _)) = pointer {
         return Ok(Resolved {
             root,
             first_run: false,
@@ -300,14 +311,23 @@ pub fn copy_into_task_dir(
     Ok((final_name, rel, meta.len() as i64))
 }
 
-/// 热迁移：把数据库与附件复制到新工作区，成功后把连接切到新库。
+/// 热迁移：把数据库与附件复制到新工作区。
 ///
-/// 步骤固定：checkpoint → `VACUUM INTO` → 复制附件 → 重开连接。
+/// **不换连接**：调用方在指针写成功之后再换（否则指针失败会留下
+/// 「连接=新库 / 指针=旧目录」的分裂状态）。
 /// **旧目录一笔都不删**：迁移出错时旧库还能继续用，用户也能一键切回。
-pub fn migrate(conn: &mut Connection, from: &Path, to: &Path) -> Result<(), String> {
-    if from == to {
-        return Err("新旧工作区是同一个文件夹".to_string());
+pub fn migrate(conn: &Connection, from: &Path, to: &Path) -> Result<(), String> {
+    let from_c = from
+        .canonicalize()
+        .map_err(|e| format!("取当前工作区路径失败：{e}"))?;
+    std::fs::create_dir_all(to).map_err(|e| format!("建目标文件夹失败：{e}"))?;
+    let to_c = to
+        .canonicalize()
+        .map_err(|e| format!("取目标文件夹路径失败：{e}"))?;
+    if to_c == from_c || to_c.starts_with(&from_c) || from_c.starts_with(&to_c) {
+        return Err("新工作区不能是当前工作区本身、它的内部或它的上层目录".to_string());
     }
+
     let target_db = to.join("ringtone.db");
     if target_db.exists() {
         return Err(
@@ -315,7 +335,6 @@ pub fn migrate(conn: &mut Connection, from: &Path, to: &Path) -> Result<(), Stri
                 .to_string(),
         );
     }
-    std::fs::create_dir_all(to).map_err(|e| format!("建目标文件夹失败：{e}"))?;
     ensure_layout(to)?;
 
     // WAL 里的内容要落进主库文件，否则 VACUUM INTO 会漏掉最近的写入
@@ -325,13 +344,16 @@ pub fn migrate(conn: &mut Connection, from: &Path, to: &Path) -> Result<(), Stri
         "VACUUM INTO '{}'",
         target_db.to_string_lossy().replace('\'', "''")
     );
-    conn.execute_batch(&sql)
-        .map_err(|e| format!("复制数据库失败：{e}"))?;
-
-    copy_tree(&from.join(ATTACH_DIR), &to.join(ATTACH_DIR))?;
-
-    let fresh = Connection::open(&target_db).map_err(|e| format!("打开新数据库失败：{e}"))?;
-    *conn = fresh;
+    if let Err(e) = conn.execute_batch(&sql) {
+        // VACUUM 可能已经建出半成品，删掉这一次的产物（明确单个路径，不碰别的）
+        let _ = std::fs::remove_file(&target_db);
+        return Err(format!("复制数据库失败：{e}"));
+    }
+    if let Err(e) = copy_tree(&from.join(ATTACH_DIR), &to.join(ATTACH_DIR)) {
+        // 附件没复制完就不能留下这份「看起来能用」的库，否则重试会被拒
+        let _ = std::fs::remove_file(&target_db);
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -395,7 +417,7 @@ mod tests {
         let to = temp_dir_for_test("to");
         ensure_layout(&from).unwrap();
         ensure_layout(&to).unwrap();
-        let mut conn = Connection::open(from.join("ringtone.db")).unwrap();
+        let conn = Connection::open(from.join("ringtone.db")).unwrap();
         crate::db::migrate(&conn).unwrap();
         conn.execute(
             "INSERT INTO tasks (title, day, remind_offsets, created_ms, updated_ms) \
@@ -406,16 +428,33 @@ mod tests {
         std::fs::create_dir_all(from.join("attachments/x#1")).unwrap();
         std::fs::write(from.join("attachments/x#1/f.txt"), b"hello").unwrap();
 
-        migrate(&mut conn, &from, &to).unwrap();
+        migrate(&conn, &from, &to).unwrap();
 
-        let n: i64 = conn
+        // migrate 不换连接（调用方在指针写成功后才换），所以这里自己打开新库核对
+        let fresh = Connection::open(to.join("ringtone.db")).unwrap();
+        let n: i64 = fresh
             .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(n, 1, "迁移后连接应指向新库且数据还在");
+        assert_eq!(n, 1, "新库要带上原有数据");
         assert!(to.join("attachments/x#1/f.txt").exists(), "附件要复制过去");
         assert!(from.join("ringtone.db").exists(), "旧库不能删，要能回退");
 
         let _ = std::fs::remove_dir_all(&from);
         let _ = std::fs::remove_dir_all(&to);
+    }
+
+    #[test]
+    fn migrate_refuses_nested_target() {
+        let from = temp_dir_for_test("nest-from");
+        ensure_layout(&from).unwrap();
+        let conn = Connection::open(from.join("ringtone.db")).unwrap();
+        crate::db::migrate(&conn).unwrap();
+
+        // 目标在当前工作区内部：必须拒绝，否则 copy_tree 会自我复制
+        let inside = from.join(ATTACH_DIR).join("更深一层");
+        let err = migrate(&conn, &from, &inside).unwrap_err();
+        assert!(err.contains("不能是当前工作区"), "错误文案要说清楚：{err}");
+
+        let _ = std::fs::remove_dir_all(&from);
     }
 }

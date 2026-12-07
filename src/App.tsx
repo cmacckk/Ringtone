@@ -1155,7 +1155,7 @@ export default function App() {
 
         <div className="foot">
           <span className="foot-hint">
-            双击标题可编辑（重复规则在里面）· 任务行右键有菜单 · 留白 / 日期上右键也是菜单 ·
+            双击标题看详情（备注 / 重复规则 / 附件）· 任务行右键有菜单 · 留白 / 日期上右键也是菜单 ·
             点 ✕ 只是收进托盘，到点照样提醒
           </span>
           <span className="foot-count">

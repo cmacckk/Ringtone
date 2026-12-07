@@ -48,7 +48,7 @@ export default function Welcome({
     }
   }
 
-  async function apply(target: string) {
+  async function apply(target: string, confirmReuse = true) {
     setBusy(true);
     setErr("");
     try {
@@ -57,7 +57,7 @@ export default function Welcome({
         setErr(verdict.message);
         return;
       }
-      if (verdict.has_db) {
+      if (verdict.has_db && confirmReuse) {
         const ok = window.confirm(
           "这个文件夹里已经有 Ringtone 数据。\n\n直接使用会打开这份已有数据（当前的空数据不会迁移过去）。继续？",
         );
@@ -104,7 +104,7 @@ export default function Welcome({
             type="button"
             className="ghost"
             disabled={busy}
-            onClick={() => void apply(info.path)}
+            onClick={() => void apply(info.path, false)}
           >
             先用默认位置
           </button>

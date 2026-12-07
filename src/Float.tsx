@@ -19,6 +19,7 @@ import {
   Task,
   TaskStats,
   createTask,
+  doneNoteRequired,
   floatDock,
   floatSetSide,
   listTasks,
@@ -34,6 +35,7 @@ import { hmFromMs, msFromHm } from "./day";
 import { parseQuick } from "./quick";
 import { taskColor } from "./colors";
 import ContextMenu, { CtxItem } from "./ContextMenu";
+import DoneNote from "./DoneNote";
 import { IconCheck, IconStar } from "./icons";
 import { loadPhoto, loadPhotoOpacity } from "./photo";
 import { pingFocusComposer, pingOpenSettings, pingTasks, watchPhoto, watchTasks } from "./sync";
@@ -160,15 +162,27 @@ export default function FloatWindow() {
    * 普通任务动的是任务本身（`set_task_done`）。判断用 `repeat_rule` 而不是 `repeated`——
    * 重复任务在它起始那一天 `repeated=false`，但含义同样是「完成本次」。
    */
-  const toggle = useCallback(
-    async (t: Task) => {
+  const [doneTarget, setDoneTarget] = useState<Task | null>(null);
+  const [noteRequired, setNoteRequired] = useState(true);
+
+  useEffect(() => {
+    doneNoteRequired()
+      .then(setNoteRequired)
+      .catch(() => setNoteRequired(true));
+  }, []);
+
+  /** 真去落库（取消完成 / 填完结果后保存） */
+  const applyDone = useCallback(
+    async (t: Task, done: boolean, note?: string | null) => {
       try {
         if (t.repeat_rule !== null) {
           if (todayRef.current === "") return; // 还没拿到「今天」，等下一次轮询
-          await setOccurrenceDone(t.id, todayRef.current, !t.done);
+          await setOccurrenceDone(t.id, todayRef.current, done, note ?? undefined);
         } else {
-          await setTaskDone(t.id, !t.done);
+          await setTaskDone(t.id, done, note ?? undefined);
         }
+        setDoneTarget(null);
+        setErr("");
         await load();
         // 主窗口（可能正收在托盘里）那边重新拉一遍，不然它还是旧数字
         pingTasks();
@@ -177,6 +191,18 @@ export default function FloatWindow() {
       }
     },
     [load],
+  );
+
+  const toggle = useCallback(
+    (t: Task) => {
+      // 取消完成不需要写结果；标记完成先弹「完成结果」框（必填或可跳过由设置决定）。
+      if (t.done) {
+        void applyDone(t, false);
+        return;
+      }
+      setDoneTarget(t);
+    },
+    [applyDone],
   );
 
   /** 算好两个 x（展开位 / 收起位），并把窗口先摆到收起位（免得先整块闪一下再收） */
@@ -574,9 +600,20 @@ export default function FloatWindow() {
 
         <div className="float-foot">
           <span>今天 {stats?.today_total ?? 0} 条</span>
-          <span>{note || (err ? "读取失败，点开看主窗口" : "点这里打开主窗口")}</span>
+          <span title={err || undefined}>
+            {note || (err ? `操作失败：${err}` : "点这里打开主窗口")}
+          </span>
         </div>
       </div>
+      {doneTarget ? (
+        <DoneNote
+          title={doneTarget.title}
+          initial={doneTarget.done_note}
+          required={noteRequired}
+          onCancel={() => setDoneTarget(null)}
+          onConfirm={(note) => void applyDone(doneTarget, true, note)}
+        />
+      ) : null}
       {menu ? (
         <ContextMenu
           x={menu.x}

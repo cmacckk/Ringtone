@@ -614,7 +614,8 @@ pub fn progress_rings(conn: &Connection, today: &str) -> Result<ProgressRings> {
     let week_from = time::week_start(today);
     let week_to = time::shift_day(&week_from, 6).unwrap_or_else(|| today.to_string());
     let week = sum_count(conn, &week_from, &week_to)?;
-    let month_from = format!("{}-01", &today[..10.min(today.len())]);
+    // 年月是前 7 个字符（`YYYY-MM`），不是前 10 个
+    let month_from = format!("{}-01", &today[..7.min(today.len())]);
     let month_to = time::month_end(today).unwrap_or_else(|| today.to_string());
     let month = sum_count(conn, &month_from, &month_to)?;
     Ok(ProgressRings { day, week, month })
@@ -741,7 +742,9 @@ pub fn set_done(conn: &Connection, id: i64, done: bool, note: &str) -> Result<us
     let ts = now_ms();
     let affected = if done {
         conn.execute(
-            "UPDATE tasks SET done = 1, done_note = ?1, updated_ms = ?2 WHERE id = ?3",
+            "UPDATE tasks SET done = 1, \
+                 done_note = CASE WHEN ?1 = '' THEN done_note ELSE ?1 END, \
+                 updated_ms = ?2 WHERE id = ?3",
             params![note, ts, id],
         )?
     } else {
@@ -891,7 +894,8 @@ pub fn set_occurrence_done(
     }
 
     let n = conn.execute(
-        "UPDATE occurrences SET done_ms = COALESCE(done_ms, ?1), done_note = ?2, \
+        "UPDATE occurrences SET done_ms = COALESCE(done_ms, ?1), \
+             done_note = CASE WHEN ?2 = '' THEN done_note ELSE ?2 END, \
              state = CASE WHEN state IN ('pending','sending') THEN 'skipped' ELSE state END \
          WHERE task_id = ?3 AND fire_at_ms >= ?4 AND fire_at_ms < ?5",
         params![ts, note, task_id, lo, hi],
@@ -1971,6 +1975,10 @@ mod tests {
 
     fn mem() -> Connection {
         let conn = Connection::open_in_memory().expect("打开内存库失败");
+        // 生产连接由 `db::open` 打开，那里会开 foreign_keys；内存库要自己开，
+        // 否则 `ON DELETE CASCADE` 在测试里静默不生效。
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("开外键失败");
         migrate(&conn).expect("迁移失败");
         conn
     }
@@ -3708,5 +3716,55 @@ mod tests {
             "2027-01-03",
             "跨年那周仍按周一~周日"
         );
+    }
+
+    #[test]
+    fn foreign_keys_cascade_on_delete_task() {
+        let conn = mem();
+        let tid = task_at(&conn, "带附件", 0, "[0]");
+        insert_attachment(&conn, tid, "a.txt", "attachments/x#1/a.txt", 3).unwrap();
+        ensure_occurrences(&conn, now_ms()).unwrap();
+        delete_many(&conn, &[tid]).unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM attachments) + (SELECT COUNT(*) FROM occurrences)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "删除任务必须级联清掉附件与实例（foreign_keys=ON）");
+    }
+
+    #[test]
+    fn empty_note_keeps_previous_result() {
+        let conn = mem();
+        let id = task_at(&conn, "写周报", 0, "[0]");
+        set_done(&conn, id, true, "第一次结果").unwrap();
+        set_done(&conn, id, true, "").unwrap();
+        assert_eq!(
+            get(&conn, id).unwrap().unwrap().done_note,
+            "第一次结果",
+            "空 note（跳过/关掉必填）不能擦掉已经写过的结果"
+        );
+    }
+
+    #[test]
+    fn progress_rings_across_year_boundary() {
+        let conn = mem();
+        conn.execute(
+            "INSERT INTO tasks (title, day, remind_offsets, created_ms, updated_ms) VALUES \
+             ('十二月活', '2026-12-31', '[0]', 1, 1), \
+             ('一月活', '2027-01-01', '[0]', 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        let dec = progress_rings(&conn, "2026-12-31").unwrap();
+        assert_eq!(dec.month.total, 1, "12 月环只算当月（不含 1 月 1 日）");
+        assert_eq!(dec.week.total, 2, "跨年那周按周一~周日，要带上 2027-01-01");
+
+        let jan = progress_rings(&conn, "2027-01-01").unwrap();
+        assert_eq!(jan.month.total, 1, "1 月环不能把 12 月算进来");
+        assert_eq!(jan.week.total, 2, "同一周，周环数字应当一致");
     }
 }
