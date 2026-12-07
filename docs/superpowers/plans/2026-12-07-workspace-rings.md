@@ -60,13 +60,14 @@
 ```rust
 #[test]
 fn schema_v7_removes_wxpusher_channels() {
+    // mem() 已经迁到 v9，所以这里直接验 v7 的 SQL 本身。
     let conn = mem();
     conn.execute(
         "INSERT INTO channels (name, kind, enabled, priority, config_json)
          VALUES ('微信推送','wxpusher',1,100,'{}'), ('钉钉','dingtalk',1,100,'{}')",
         [],
     ).unwrap();
-    // mem() 已经跑过 migrate，这里直接验结果
+    conn.execute_batch(MIGRATION_V7).expect("v7 执行失败");
     let n: i64 = conn.query_row("SELECT COUNT(*) FROM channels WHERE kind='wxpusher'", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 0, "v7 必须清掉旧库里的微信渠道行");
     let keep: i64 = conn.query_row("SELECT COUNT(*) FROM channels WHERE kind='dingtalk'", [], |r| r.get(0)).unwrap();
