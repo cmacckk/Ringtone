@@ -18,6 +18,7 @@ mod port;
 mod scheduler;
 mod time;
 mod work;
+mod workspace;
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
@@ -57,7 +58,10 @@ pub fn run() {
             Some(vec![MINIMIZED_ARG]),
         ))
         .setup(|app| {
-            let dir = data_dir(app.handle()).map_err(std::io::Error::other)?;
+            // 工作区（用户选的数据文件夹）：环境变量 → 指针 → 系统默认目录
+            let ws = workspace::resolve(app.handle()).map_err(std::io::Error::other)?;
+            workspace::ensure_layout(&ws.root).map_err(std::io::Error::other)?;
+            let dir = ws.root.clone();
             let conn = db::open(&dir.join("ringtone.db"))?;
             db::migrate(&conn)?;
 
@@ -98,6 +102,7 @@ pub fn run() {
             // 由 `deliver::log_os` 写进 `notify.os_denied`，设置页据此提示。
             app.manage(AppState {
                 conn: Mutex::new(conn),
+                root: Mutex::new(ws.root),
             });
             build_tray(app)?;
             build_float(app.handle())?;
@@ -171,6 +176,11 @@ pub fn run() {
             commands::done_note_required,
             commands::set_done_note_required,
             commands::os_notify_state,
+            commands::workspace_info,
+            commands::workspace_pick,
+            commands::workspace_validate,
+            commands::workspace_set,
+            commands::workspace_open,
             commands::set_task_star,
             commands::set_occurrence_done,
             commands::stop_repeat,
@@ -585,15 +595,7 @@ fn started_minimized() -> bool {
 /// RINGTONE_DATA_DIR="$TEMP/rt-demo" pnpm tauri dev
 /// ```
 pub fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    if let Ok(p) = std::env::var("RINGTONE_DATA_DIR") {
-        let p = p.trim();
-        if !p.is_empty() {
-            return Ok(std::path::PathBuf::from(p));
-        }
-    }
-    app.path()
-        .app_data_dir()
-        .map_err(|e| format!("取应用数据目录失败：{e}"))
+    workspace::resolve(app).map(|w| w.root)
 }
 
 /// 当前生效的快捷键（进程内记着，换绑时要先把旧的卸掉）。

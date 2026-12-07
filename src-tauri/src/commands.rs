@@ -11,11 +11,17 @@ use tauri_plugin_dialog::DialogExt;
 use crate::channel::{dingtalk, feishu};
 use crate::models::{Task, TaskInput};
 use crate::time;
-use crate::{background, db, deliver, port, work};
+use crate::{
+    background, db, deliver, port, work, workspace,
+};
 
-/// 全局状态：单连接 + 互斥锁（本地单机应用，够用且无连接池复杂度）
+/// 全局状态：单连接 + 互斥锁（本地单机应用，够用且无连接池复杂度）。
+///
+/// `root` 是工作区根：附件/导出都相对它算。迁移时两者一起换，
+/// **锁顺序固定为先 `conn` 再 `root`**（其它地方只锁 `conn`，不会反向）。
 pub struct AppState {
     pub conn: Mutex<Connection>,
+    pub root: Mutex<PathBuf>,
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -660,6 +666,108 @@ pub async fn import_tasks(
         sum.failed.len()
     );
     Ok(Some(sum))
+}
+
+// ---------------------------------------------------------------- 工作区（v9）
+
+/// 当前工作区信息（设置页与首启引导都要用）。
+#[tauri::command]
+pub fn workspace_info(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<workspace::WorkspaceInfo, String> {
+    let root = state.root.lock().map_err(err)?.clone();
+    let first_run = workspace::resolve(&app).map(|r| r.first_run).unwrap_or(false);
+    let previous = workspace::read_pointer(&app)?.and_then(|(_, prev)| prev);
+    Ok(workspace::info(&root, first_run, previous))
+}
+
+/// 弹目录选择框；取消返回 `null`。
+#[tauri::command]
+pub async fn workspace_pick(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择 Ringtone 数据文件夹")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("打开选目录窗口失败：{e}"))?;
+    let Some(p) = picked else {
+        return Ok(None);
+    };
+    Ok(Some(file_path(p)?.display().to_string()))
+}
+
+/// 预检一个目录能不能当工作区（可写 / 是否已有数据）。
+#[tauri::command]
+pub fn workspace_validate(path: String) -> Result<workspace::WorkspaceCheck, String> {
+    let p = PathBuf::from(path.trim());
+    if p.as_os_str().is_empty() {
+        return Err("请先选一个文件夹".to_string());
+    }
+    Ok(workspace::check(&p))
+}
+
+/// 设置 / 迁移工作区。
+///
+/// `migrate = true`：目标必须是空文件夹 → 复制数据库与附件过去（热迁移，不重启）。
+/// `migrate = false`：目标已有数据库 → 直接复用；没有数据库 → 同样复制过去，
+/// 绝不让「换了个文件夹」变成「数据没了」。
+#[tauri::command]
+pub fn workspace_set(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    migrate: bool,
+) -> Result<workspace::WorkspaceInfo, String> {
+    let target = PathBuf::from(path.trim());
+    let check = workspace::check(&target);
+    if !check.writable {
+        return Err(check.message);
+    }
+
+    // 锁顺序固定：先 conn，再 root
+    let mut conn = state.conn.lock().map_err(err)?;
+    let mut root = state.root.lock().map_err(err)?;
+
+    if *root == target {
+        let previous = workspace::read_pointer(&app)?.and_then(|(_, p)| p);
+        return Ok(workspace::info(&target, false, previous));
+    }
+
+    if migrate || !check.has_db {
+        workspace::migrate(&mut conn, &root, &target)?;
+    } else {
+        let fresh = Connection::open(target.join("ringtone.db"))
+            .map_err(|e| format!("打开目标数据库失败：{e}"))?;
+        db::migrate(&fresh).map_err(err)?;
+        *conn = fresh;
+        workspace::ensure_layout(&target)?;
+    }
+
+    let old = root.clone();
+    workspace::write_pointer(&app, &target, Some(&old))?;
+    db::setting_set(&conn, "workspace.path", &target.to_string_lossy()).map_err(err)?;
+    *root = target.clone();
+
+    println!(
+        "[ringtone] 工作区已切换：{} → {}",
+        old.display(),
+        target.display()
+    );
+    Ok(workspace::info(&target, false, Some(old)))
+}
+
+/// 资源管理器打开工作区。
+#[tauri::command]
+pub fn workspace_open(state: State<'_, AppState>) -> Result<(), String> {
+    let root = state.root.lock().map_err(err)?.clone();
+    std::process::Command::new("explorer")
+        .arg(&root)
+        .spawn()
+        .map_err(|e| format!("打开文件夹失败：{e}"))?;
+    Ok(())
 }
 
 /// 应用数据目录（背景图、数据库都在里面）。
