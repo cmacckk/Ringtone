@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { IconAuto, IconCalendar, IconClose, IconFloat, IconMinus, IconMoon, IconPin, IconSun, IconType } from "./icons";
+import { IconAuto, IconClose, IconFloat, IconMinus, IconMoon, IconPin, IconSliders, IconSun, IconType } from "./icons";
 import { THEME_LABEL, Theme, applyTheme, loadTheme, nextTheme, saveTheme } from "./theme";
 import { floatVisible, toggleFloat } from "./api";
 
@@ -17,14 +17,17 @@ const PIN_KEY = "ringtone.alwaysOnTop";
  * - **关闭**：调 `window.close()` → Rust 侧 `CloseRequested` 把它改成「隐藏到托盘」，
  *   所以点 ✕ 不退出程序，调度线程继续跑。
  * - **外观**：字体 / 字号 / 透明度那面板（`AppearancePanel.tsx`）由 `App.tsx` 全屏渲染，
- *   标题栏只负责给个入口（`onAppearance`）；月总览（`Overview.tsx`）同理（`onOverview`）。
+ *   标题栏只负责给个入口（`onAppearance`）；月总览改成点顶部三圆环进入（`App.tsx`）。
  */
 export default function TitleBar({
   onAppearance,
-  onOverview,
+  onSettings,
+  failures = 0,
 }: {
   onAppearance?: () => void;
-  onOverview?: () => void;
+  onSettings?: () => void;
+  /** 全渠道失败的条数：挂在齿轮上做小红点 */
+  failures?: number;
 }) {
   const [pinned, setPinned] = useState(false);
   /** 浮窗现在是不是显着的（按钮据此画开关状态） */
@@ -82,14 +85,15 @@ export default function TitleBar({
         Ringtone
       </span>
       <span className="spacer" data-tauri-drag-region />
-      {onOverview ? (
+      {onSettings ? (
         <button
           type="button"
-          className="win-btn"
-          title="月总览：看这个月的整体情况"
-          onClick={onOverview}
+          className="win-btn has-badge"
+          title={failures > 0 ? `设置（${failures} 条提醒没发出去）` : "设置"}
+          onClick={onSettings}
         >
-          <IconCalendar />
+          <IconSliders size={15} />
+          {failures > 0 ? <span className="badge">{failures}</span> : null}
         </button>
       ) : null}
       <button

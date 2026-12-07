@@ -12,6 +12,7 @@ import AdvanceSelect from "./Advance";
 import NotifyPicker from "./Notify";
 import DoneNote from "./DoneNote";
 import TaskDetail from "./TaskDetail";
+import ProgressRings from "./ProgressRings";
 import Welcome from "./Welcome";
 import {
   DayCount,
@@ -21,6 +22,7 @@ import {
   TaskStats,
   WorkStatus,
   WorkspaceInfo,
+  RingsSnapshot,
   KIND_LABEL,
   addAttachments,
   advanceToJson,
@@ -38,6 +40,7 @@ import {
   parseAdvance,
   parseNotifyKinds,
   parseRepeat,
+  progressRings,
   repeatToJson,
   setOccurrenceDone,
   setTaskDone,
@@ -61,7 +64,7 @@ import {
   weekDays,
   weekdayOf,
 } from "./day";
-import { IconAlert, IconBell, IconCheck, IconPlus, IconRepeat, IconSliders, IconStar } from "./icons";
+import { IconAlert, IconBell, IconCheck, IconPlus, IconRepeat, IconStar } from "./icons";
 import { loadAppearance, watchAppearance } from "./appearance";
 import { lookClass, taskColor } from "./colors";
 import { loadPhoto, loadPhotoOpacity } from "./photo";
@@ -167,6 +170,8 @@ export default function App() {
   const [noteRequired, setNoteRequired] = useState(true);
   /** 拖文件时指示落在哪条提醒上（`null` = 不在任何一行上） */
   const [dropTarget, setDropTarget] = useState<number | null>(null);
+  /** 顶部三圆环的数据（日 / 周 / 月） */
+  const [rings, setRings] = useState<RingsSnapshot | null>(null);
 
   // 「今天」不是常数：跨天、或者系统时间被校准（虚拟机挂起 / 睡眠唤醒之后很常见）都会变。
   // 只在挂载时算一次的话，常驻托盘的窗口会一直把昨天当今天——今日进度、周条的今天高亮、
@@ -237,6 +242,13 @@ export default function App() {
   useEffect(() => {
     void reload(day);
   }, [day, reload]);
+
+  // 三圆环：跟任务/今天联动。口径在后端（`count_by_day`），这里只负责触发刷新。
+  useEffect(() => {
+    void progressRings()
+      .then(setRings)
+      .catch(() => {});
+  }, [tasks, today]);
 
   // 附件拖拽：Tauri 给的是物理像素，`elementFromPoint` 要 CSS 像素，所以除 devicePixelRatio。
   useEffect(() => {
@@ -773,11 +785,6 @@ export default function App() {
     );
   }
 
-  const todayCount = counts.get(today);
-  const total = todayCount?.total ?? 0;
-  const undone = todayCount?.undone ?? 0;
-  const doneCount = total - undone;
-  const pct = total === 0 ? 0 : Math.round((doneCount / total) * 100);
   // 筛选只影响看得见的行，不动上面那几个统计（统计是「今天有多少」，与筛选无关）
   const shown = tasks.filter((t) =>
     filter === "all" ? true : filter === "undone" ? !t.done : t.done,
@@ -794,24 +801,20 @@ export default function App() {
       {backdrop}
       <TitleBar
         onAppearance={() => setShowAppearance(true)}
-        onOverview={() => setShowOverview(true)}
+        onSettings={() => setShowSettings(true)}
+        failures={failures}
       />
 
       <div className="body">
         <div className="hero">
+          {/* 点三圆环进月总览：看的不只是今天 */}
           <button
             type="button"
-            className="hero-btn"
-            title="推送渠道 · 快捷键 · 导入导出 · 上下班 · 背景图"
-            onClick={() => setShowSettings(true)}
+            className="rings-block tap"
+            title="日 / 周 / 月完成度：点开看月总览"
+            onClick={() => setShowOverview(true)}
           >
-            <IconSliders size={17} />
-            <span>设置</span>
-            {failures > 0 ? (
-              <span className="badge" title={`${failures} 条提醒所有渠道都没发出去`}>
-                {failures}
-              </span>
-            ) : null}
+            <ProgressRings rings={rings} />
           </button>
 
           <div className="hero-block">
@@ -819,22 +822,6 @@ export default function App() {
             <span className="hero-value">{nextValue}</span>
             <span className="hero-sub">{nextSub}</span>
           </div>
-
-          {/* 点「今日进度」也能开月总览：想看的不只是今天。格子/样式见 `.hero-block.tap` */}
-          <button
-            type="button"
-            className="hero-block narrow tap"
-            title="月总览：看这个月的整体情况"
-            onClick={() => setShowOverview(true)}
-          >
-            <span className="hero-label">今日进度</span>
-            <span className="hero-value">
-              {doneCount}/{total}
-            </span>
-            <div className="bar">
-              <i style={{ width: `${pct}%` }} />
-            </div>
-          </button>
         </div>
 
         <WeekStrip
