@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import AppearancePanel from "./AppearancePanel";
 import ContextMenu, { CtxItem } from "./ContextMenu";
 import Overview from "./Overview";
@@ -21,6 +22,7 @@ import {
   WorkStatus,
   WorkspaceInfo,
   KIND_LABEL,
+  addAttachments,
   advanceToJson,
   countTasksByDay,
   createTask,
@@ -163,6 +165,8 @@ export default function App() {
   const [doneTarget, setDoneTarget] = useState<Task | null>(null);
   /** 勾完成是否必须填写结果（后端 `done.note_required`，默认开） */
   const [noteRequired, setNoteRequired] = useState(true);
+  /** 拖文件时指示落在哪条提醒上（`null` = 不在任何一行上） */
+  const [dropTarget, setDropTarget] = useState<number | null>(null);
 
   // 「今天」不是常数：跨天、或者系统时间被校准（虚拟机挂起 / 睡眠唤醒之后很常见）都会变。
   // 只在挂载时算一次的话，常驻托盘的窗口会一直把昨天当今天——今日进度、周条的今天高亮、
@@ -175,6 +179,7 @@ export default function App() {
   useEffect(() => {
     dayRef.current = day;
   }, [day]);
+
 
   useEffect(() => {
     todayLocal()
@@ -232,6 +237,47 @@ export default function App() {
   useEffect(() => {
     void reload(day);
   }, [day, reload]);
+
+  // 附件拖拽：Tauri 给的是物理像素，`elementFromPoint` 要 CSS 像素，所以除 devicePixelRatio。
+  useEffect(() => {
+    let un: (() => void) | undefined;
+    let disposed = false;
+    void getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const p = e.payload;
+        if (p.type === "leave") {
+          setDropTarget(null);
+          return;
+        }
+        const dpr = window.devicePixelRatio || 1;
+        const el = document.elementFromPoint(p.position.x / dpr, p.position.y / dpr);
+        const row = (el?.closest?.("[data-task]") ?? null) as HTMLElement | null;
+        const id = row?.dataset.task ? Number(row.dataset.task) : null;
+        if (p.type === "over" || p.type === "enter") {
+          setDropTarget(id);
+          return;
+        }
+        // drop
+        setDropTarget(null);
+        if (p.type !== "drop") return;
+        if (id === null) {
+          setErr("请把文件拖到某条提醒上");
+          return;
+        }
+        void addAttachments(id, p.paths)
+          .then(() => reload(dayRef.current))
+          .catch((e: unknown) => setErr(message(e)));
+      })
+      .then((f) => {
+        if (disposed) f();
+        else un = f;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      un?.();
+    };
+  }, [reload]);
 
   // 浮窗那边勾了 / 改了任务（它可能不打开主窗口就直接改库）：跟着重新拉一遍，
   // 不然主窗口的列表、进度、下一条提醒都是旧的。跨窗口事件见 `sync.ts`。
@@ -863,10 +909,12 @@ export default function App() {
             return (
               <div
                 key={t.id}
+                data-task={t.id}
                 className={
                   (t.done ? "task done" : "task") +
                   (colorsOn ? " colored" : "") +
-                  (look === "" ? "" : ` ${look}`)
+                  (look === "" ? "" : ` ${look}`) +
+                  (dropTarget === t.id ? " drop-target" : "")
                 }
                 onContextMenu={(e) => {
                   e.preventDefault();

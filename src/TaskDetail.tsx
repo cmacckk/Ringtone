@@ -1,6 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
+  Attachment,
+  addAttachments,
   advanceToJson,
+  listAttachments,
+  openAttachment,
+  removeAttachment,
+  revealAttachment,
   deleteTasks,
   notifyKindsToJson,
   parseAdvance,
@@ -21,6 +28,12 @@ import RepeatEditor from "./Repeat";
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function humanSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /**
@@ -57,6 +70,44 @@ export default function TaskDetail({
   const [notify, setNotify] = useState<string[] | null>(parseNotifyKinds(task.notify_channels));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [atts, setAtts] = useState<Attachment[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    listAttachments(task.id)
+      .then((list) => {
+        if (alive) setAtts(list);
+      })
+      .catch((e: unknown) => {
+        if (alive) setErr(message(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [task.id]);
+
+  async function addFiles() {
+    try {
+      const picked = await open({ multiple: true, title: "选择附件" });
+      if (picked === null) return;
+      const paths = Array.isArray(picked) ? picked : [picked];
+      if (paths.length === 0) return;
+      const added = await addAttachments(task.id, paths);
+      setAtts((prev) => [...prev, ...added]);
+    } catch (e: unknown) {
+      setErr(message(e));
+    }
+  }
+
+  async function removeAtt(a: Attachment) {
+    if (!window.confirm(`移除附件「${a.name}」？文件会从工作区里删掉。`)) return;
+    try {
+      await removeAttachment(a.id);
+      setAtts((prev) => prev.filter((x) => x.id !== a.id));
+    } catch (e: unknown) {
+      setErr(message(e));
+    }
+  }
 
   const noteChanged = note !== task.done_note;
 
@@ -192,6 +243,40 @@ export default function TaskDetail({
           placeholder={task.done ? "这次最后干成什么样了？" : "先勾完成，再回来补结果"}
           onChange={(e) => setNote(e.target.value)}
         />
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <strong>附件</strong>
+          <span className="muted">{atts.length > 0 ? `${atts.length} 个` : "也可以直接把文件拖到列表里的这条提醒上"}</span>
+          <span className="spacer" />
+          <button type="button" className="ghost" onClick={() => void addFiles()}>
+            添加文件…
+          </button>
+        </div>
+        {atts.length === 0 ? (
+          <p className="hint">还没有附件。</p>
+        ) : (
+          <div className="att-list">
+            {atts.map((a) => (
+              <div className="att" key={a.id}>
+                <span className="att-name" title={a.name}>
+                  {a.name}
+                </span>
+                <span className="att-size">{humanSize(a.size)}</span>
+                <button type="button" className="mini" onClick={() => void openAttachment(a.id)}>
+                  打开
+                </button>
+                <button type="button" className="mini" onClick={() => void revealAttachment(a.id)}>
+                  定位
+                </button>
+                <button type="button" className="mini" onClick={() => void removeAtt(a)}>
+                  移除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {err ? <div className="error">{err}</div> : null}

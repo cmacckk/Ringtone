@@ -1887,3 +1887,41 @@ button.star-btn:hover:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ---------- 附件拖拽 / 列表 ---------- */
+
+.task.drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  background: var(--card-2);
+}
+
+.att-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.att {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--card-2);
+  border-radius: 8px;
+}
+
+.att-name {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(12px * var(--fs-k, 1));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.att-size {
+  flex: 0 0 auto;
+  font-size: calc(10px * var(--fs-k, 1));
+  color: var(--text-3);
+}
