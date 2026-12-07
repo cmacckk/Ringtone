@@ -6,13 +6,13 @@
 
 **本地优先的定时提醒 + 多平台推送桌面应用**
 
-到点之后把提醒推到钉钉 / 飞书 / 微信（WxPusher）；关机不补发、发送失败会降级，数据只存在自己机器上。
+到点必弹 Windows 系统通知，同时可推到钉钉 / 飞书；关机不补发、发送失败会降级，待办与附件都在你自己的数据文件夹里。
 
 [![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%2B-0078D6?style=flat-square)](https://github.com/cmacckk/Ringtone)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev)
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.2.0-blue?style=flat-square)](https://github.com/cmacckk/Ringtone/releases)
-[![测试](https://img.shields.io/badge/cargo%20test-160%20passed-34c759?style=flat-square)](https://github.com/cmacckk/Ringtone)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.3.0-blue?style=flat-square)](https://github.com/cmacckk/Ringtone/releases)
+[![测试](https://img.shields.io/badge/cargo%20test-168%20passed-34c759?style=flat-square)](https://github.com/cmacckk/Ringtone)
 
 </div>
 
@@ -24,20 +24,24 @@
 ## ✨ 功能
 
 - 🗓 **按天规划，离线可用** —— 460×720 窄竖窗，一周一条周条 + 卡片列表；SQLite 存在本机，不用登录、断网照常用。
-- ⏰ **到点真的会提醒你** —— 到点把「时间 + 标题 + 备注」推到**钉钉 / 飞书 / 微信（WxPusher）**；主渠道发失败自动降级到下一个渠道，全挂了用本机系统通知兜底，并留一条失败记录。
+- ⏰ **到点真的会提醒你** —— 到点**无条件先弹 Windows 系统通知**，同时把「时间 + 标题 + 备注」推到**钉钉 / 飞书**；主渠道发失败自动降级到下一个渠道，全失败也已经在系统通知里提醒过你，并留一条失败记录。
 - 🔁 **重复规则** —— 每天 / 工作日 / 每周（可多选星期几）/ 每月 / 每月最后工作日 / 每年，支持「**从 2026-10-13 重复到 2026-10-15**」这样的日期区间，起始日随时能改。
 - 🇨🇳 **认中国节假日** —— 「工作日」与「每月最后工作日」内置 2026 年国务院安排：法定节假日不响、**调休补班的周六日照响**；「每月 31 日」在 2 月自动落到 28/29 日，不会整月不响。
 - ✍️ **中文快捷录入** —— 输入框里写 `明天九点交周报`、`每周一三五交周报`、`10/20 交报告`、`每月最后一个工作日 巡检机房`，实时显示识别结果，回车即成任务。
 - 🔔 **提前提醒** —— 准点 / 提前 1、5、10、30 分钟 / 1 小时 / 1 天。
-- 💬 **提醒渠道按任务选** —— 有的任务只想发钉钉、有的只想发飞书、有的只想发微信，逐条可设；只勾一个渠道时失败了就本地兜底，**不会偷偷发到另一个渠道**。
+- 💬 **提醒渠道按任务选** —— 有的任务只想发钉钉、有的只想发飞书，逐条可设；只勾一个渠道时失败了就走本机通知，**不会偷偷发到另一个渠道**。
 - 🪟 **贴边浮窗** —— 主窗口最小化后贴在屏幕边缘，鼠标移过去展开；浮窗里能直接勾完成、能拖动换边、字体字号透明度可单独调，永远在最前面。
 - ⚡ **一键叫浮窗** —— 全局快捷键（默认未设，示例 `Ctrl+Shift+X`）或**鼠标侧键**，在任何程序里都能按。
 - 🚀 **开机自启** —— 登录后直接待命在托盘里，主窗口不往桌面上弹，到点照样推。
 - 🕘 **上下班提醒** —— 填四个时间点（上午/下午上下班）+ 提前多少分钟，界面顶部显示「距离下班还有 8 分 1 秒」。
+- 🗂 **工作区可搬走** —— 待办、附件、导出全放在你自己选的文件夹；首次启动引导选择，设置里可更换 / **热迁移**（不重启、只复制、旧文件夹不删）。
+- ✅ **完成结果** —— 勾完成时写一句「最后干成什么样」；默认必填、设置里可关；列表、详细编辑、月总览、导出（CSV 多一列 `done_note`）都能看到，重复任务每天各记各的。
+- 📎 **附件直接拖进去** —— 把文件拖到某条提醒上就入库（工作区 `attachments/<标题>#<id>/`），详情里可打开 / 定位 / 移除。
+- 🔵 **三圆环** —— 顶部日 / 周 / 月完成度，空日不计分母，点开进月总览。
 - 📤 **导入导出** —— 导出 Markdown（给人看）和 CSV（给 Excel 看，带 BOM）；再导入能原样还原重复规则与提前提醒，**只新增不覆盖**。
 - 🎨 **看着舒服** —— 深/浅主题、六款中文字体、字号 12~20px、窗口透明度、背景图、任务配色（8 色低饱和，已完成的不上色）、重点星标（加粗 + 粗色条，不进排序）。
 - 📊 **月总览** —— 一个月一张网格：每格「已完成 / 当天条数」，全干完的偏绿、没干完的偏蓝；点某天就地列出那天的任务。
-- 🖱 **三层右键菜单** —— 任务行（重点 / 编辑 / 完成 / 删除）、日期格（在那天加任务 / 跳过去 / 从剪贴板新建）、留白（加任务 / 显示浮窗 / 设置 / 总览 / 收进托盘）。
+- 🖱 **三层右键菜单** —— 任务行（重点 / 详细编辑 / 快速改标题时间 / 完成 / 删除）、日期格（在那天加任务 / 跳过去 / 从剪贴板新建）、留白（加任务 / 显示浮窗 / 设置 / 总览 / 收进托盘）。
 
 ---
 
@@ -49,8 +53,8 @@
 
 <img src="docs/shots/main-dark.png" width="330" alt="主界面（深色）" /> <img src="docs/shots/main-light.png" width="330" alt="主界面（浅色）" />
 
-顶部三格是「设置 / 下一条提醒 / 今日进度」，中间周条（右上角橙点 = 那天有安排），下面是当天的任务：
-左侧彩条是任务标识色，`↻` 是重复规则、`🔔` 是提前提醒，红色时间 = 快到点了，★ = 重点。
+顶部左格是**日 / 周 / 月三圆环**（点开月总览），右格是「下一条提醒」；设置入口在**右上角**，和主题 / 外观同排。
+中间周条（右上角橙点 = 那天有安排），下面是当天的任务：左侧彩条是任务标识色，`↻` 是重复规则、`🔔` 是提前提醒，红色时间 = 快到点了，★ = 重点。
 
 ### 中文快捷录入
 
@@ -62,7 +66,8 @@
 
 <img src="docs/shots/edit-dark.png" width="330" alt="编辑任务" />
 
-双击标题进编辑态：改标题与时刻、改重复规则（这里是「每天，从 2026/10/11 重复到 2026/10/15」）、提前提醒、通知渠道，以及「停止重复」。
+双击标题打开「详细编辑」：备注、日期与时刻、重复规则、提前提醒、通知渠道、**完成结果**、附件，以及「停止重复」。
+只想改标题 / 时间时，右键「快速改标题 / 时间」就行。
 
 ### 推送渠道
 
@@ -74,7 +79,7 @@
 
 <img src="docs/shots/prefs-dark.png" width="330" alt="通用设置" />
 
-快捷键、开机自启、导入导出、上下班提醒、背景图片。
+工作区（当前路径 / 更换 / 迁移 / 切回）、完成结果（是否必填）、快捷键、开机自启、导入导出、上下班提醒、背景图片。
 
 ### 外观
 
@@ -206,7 +211,8 @@ Ringtone/
 │  ├─ src/db.rs                迁移（清单驱动）+ 任务/实例/渠道/队列/日志的读写
 │  ├─ src/scheduler.rs         到点调度（网格对齐 tick + 错过语义 + 幂等）
 │  ├─ src/deliver.rs           投递、退避重试、降级链、限流、本地兜底
-│  ├─ src/channel/             渠道实现（dingtalk.rs / feishu.rs / wxpusher.rs + 错误分类）
+│  ├─ src/channel/             渠道实现（dingtalk.rs / feishu.rs + 错误分类）
+│  ├─ src/workspace.rs         工作区指针 / 目录布局 / 热迁移
 │  ├─ src/work.rs              上下班提醒（隐藏任务）  src/holiday.rs 法定节假日
 │  ├─ src/port.rs              导入导出            src/background.rs 背景图
 │  ├─ src/mouse.rs             鼠标侧键钩子         src/models.rs / time.rs 校验
@@ -236,11 +242,11 @@ Ringtone/
 - 按天列出任务，时间升序、**无时刻的排在最后**；
 - 新建 / 编辑 / 勾选完成 / 删除（删除只接受明确 id 列表）；
 - 关窗不退出，驻留系统托盘（托盘菜单：显示主窗口 / 退出）；
-- 到点触发：**先发主渠道，失败按错误类型退避重试或换下一个渠道，全失败才用本机系统通知兜底**；
+- 到点触发：**先无条件弹本机系统通知，再发主渠道**；渠道失败按错误类型退避重试或换下一个渠道；
 - 投递走队列（`push_jobs`），退避重试不会拖住其它提醒，重启后也知道哪些没发完；
-- 限流闸门：钉钉 20 条/分、飞书 100 条/分、WxPusher 10 条/分，超限**推迟**而不是硬发（不给渠道封禁的机会）；
+- 限流闸门：钉钉 20 条/分、飞书 100 条/分，超限**推迟**而不是硬发（不给渠道封禁的机会）；
 - 失败可见：托盘换红点 + tooltip `Ringtone · N 条提醒发送失败`，界面右上角 `⚠ N 条没发出去`（点「知道了」清除）；
-- 渠道范围：**钉钉 + 飞书 + 微信（WxPusher）**（Server 酱免费版只显示标题、PushPlus 未实名额度为 0，都不做）。
+- 渠道范围：**钉钉 + 飞书**。微信（WxPusher）在 v0.3.0 **已移除**（旧库升级时会自动清掉那条渠道记录，发送记录保留）。
 
 ---
 
@@ -275,30 +281,6 @@ Ringtone/
   自建应用既能发群也能发单聊（`receive_id_type` 改成 `email` / `open_id` / `user_id`）。
 - 发单聊需要该用户能看到这个应用（需企业管理员授权范围），发群只需要机器人已在群里。
 - `app_secret` 只存在本机 SQLite，**不回传前端、不写日志**；界面只显示「密钥已存 / 未填」。
-
-## 配置推送渠道（微信 · WxPusher）
-
-[WxPusher](https://wxpusher.zjiecode.com/) 是把消息推到你**微信**里的中转服务（关注一个公众号就能收）。
-适合「不想把机器人拉进群、只想自己收到」的场景。
-
-1. 去 <https://wxpusher.zjiecode.com/> 用微信扫码登录，建一个应用，拿 **appToken**（`AT_` 开头）；
-2. 让接收人（你自己）用微信关注该应用的二维码，在「我的」里拿到 **UID**（`UID_` 开头）；
-3. 应用里点「设置 → 推送渠道 → 微信推送（WxPusher）」，填 UID 与 appToken，保存并启用；
-4. 点「发测试消息」，手机上应该收到一条 `【Ringtone 测试】`。
-
-发消息：`POST https://wxpusher.zjiecode.com/api/send/message`（`Content-Type: application/json`），
-请求体形如 `{"appToken":"AT_xxx","content":"...","summary":"...","contentType":1,"uids":["UID_xxx"]}`。
-
-几个容易踩的点：
-
-- **appToken 是密钥**（能往你的微信发消息），只存在本机 SQLite，不回传前端；界面上只显示「appToken 已存 / 未填」。
-  不公开 demo 里的那份必须是假的。
-- 能填**多个 UID**（逗号 / 空格隔开），最多 20 个；`summary` 官方限 20 个字符，超了会整条报错，Ringtone 会自动按字符截。
-- 官方限制：**接口 QPS ≤ 1**（所以这里按 10 条/分 发，提醒是稀疏事件够用）、单个 UID 每天 ≤ 2000 条。
-- 业务错误一律 `HTTP 200 + code`：`1000` 成功、`1002` appToken 无效、`1001` 通用业务错误
-  （实测 appToken 写错也回 `1001 appToken不正确`，所以别指望靠 code 区分，要看服务端的 `msg`）。
-- WxPusher **没有「只验证不发消息」的接口**，卡片的「检查配置」只做格式校验（`AT_` / `UID_` 前缀、数量），
-  真想确认只能点「发测试消息」。
 
 ## 推送失败时会怎么走（降级规则）
 
@@ -603,7 +585,7 @@ RINGTONE_DATA_DIR="C:/.../rt-demo" WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remo
 ## 文档
 
 - 完整方案 / 风险与取舍：`docs/kitealarm-plan.md`
-- 里程碑报告：`docs/M2-report.md`、`docs/M3-report.md`、`docs/M4-report.md`、`docs/M5-ui-report.md`、`docs/M6-repeat-report.md`、`docs/M6-advance-report.md`、`docs/M6-quick-report.md`、`docs/M6-channels-report.md`、`docs/M6-ui-report.md`、`docs/M6-appearance-report.md`、`docs/M6-overview-report.md`、`docs/M6-float-report.md`、`docs/M6-prefs-report.md`、`docs/M6-ui2-report.md`、`docs/M6-ctxmenu-report.md`、`docs/M6-package-report.md`、`docs/M6-autostart-range-report.md`、`docs/M6-wxpusher-report.md`
+- 里程碑报告：`docs/M2-report.md`、`docs/M3-report.md`、`docs/M4-report.md`、`docs/M5-ui-report.md`、`docs/M6-repeat-report.md`、`docs/M6-advance-report.md`、`docs/M6-quick-report.md`、`docs/M6-channels-report.md`、`docs/M6-ui-report.md`、`docs/M6-appearance-report.md`、`docs/M6-overview-report.md`、`docs/M6-float-report.md`、`docs/M6-prefs-report.md`、`docs/M6-ui2-report.md`、`docs/M6-ctxmenu-report.md`、`docs/M6-package-report.md`、`docs/M6-autostart-range-report.md`、`docs/M6-wxpusher-report.md`、`docs/M7-workspace-rings-report.md`
 - 变更日志：`CHANGELOG.md`
 - 发版：`scripts/publish-release.ps1`（建 release + 上传安装包；用法见 `docs/M6-package-report.md` 第 5 节）
 - 签名：`scripts/sign-installer.ps1`（`-Thumbprint` / `-Pfx` / `-VerifyOnly`；为什么现在还没签，见同文档第 6 节）
