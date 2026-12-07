@@ -70,6 +70,14 @@ pub fn export_markdown(conn: &Connection) -> Result<String, String> {
             out.push_str(&format!(" · {adv}"));
         }
         out.push('\n');
+        // 完成结果单独一行、缩进两格：导入端只认 `- [ ]` 开头的行，不会把它当成新任务。
+        if t.done {
+            let note = t.done_note.replace(['\r', '\n'], " ");
+            let note = note.trim();
+            if !note.is_empty() {
+                out.push_str(&format!("  完成结果：{note}\n"));
+            }
+        }
     }
     if tasks.is_empty() {
         out.push_str("（还没有任何待办）\n");
@@ -82,7 +90,7 @@ pub fn export_csv(conn: &Connection) -> Result<String, String> {
     let tasks = db::all_tasks(conn).map_err(|e| e.to_string())?;
     // BOM：Excel 靠它认出 UTF-8
     let mut out = String::from("\u{feff}");
-    out.push_str("day,done,time,title,repeat_rule,remind_offsets\n");
+    out.push_str("day,done,time,title,repeat_rule,remind_offsets,done_note\n");
     for t in &tasks {
         let time_col = t.due_at_ms.map(hm_of).unwrap_or_default();
         out.push_str(&csv_field(&t.day));
@@ -96,6 +104,8 @@ pub fn export_csv(conn: &Connection) -> Result<String, String> {
         out.push_str(&csv_field(t.repeat_rule.as_deref().unwrap_or("")));
         out.push(',');
         out.push_str(&csv_field(&t.remind_offsets));
+        out.push(',');
+        out.push_str(&csv_field(&t.done_note));
         out.push('\n');
     }
     Ok(out)
@@ -1016,5 +1026,31 @@ mod tests {
             "提前 1 天",
             "整天要换算成天，别写成 1440 分钟"
         );
+    }
+
+    #[test]
+    fn export_markdown_includes_done_note() {
+        let conn = mem();
+        let id = task(&conn, "2026-03-02", "交周报", Some("09:30"), None);
+        db::set_done(&conn, id, true, "已交给王经理").expect("置完成失败");
+        let md = export_markdown(&conn).expect("导出不该失败");
+        assert!(
+            md.contains("完成结果：已交给王经理"),
+            "Markdown 要带完成结果，实际：\n{md}"
+        );
+    }
+
+    #[test]
+    fn export_csv_has_done_note_column() {
+        let conn = mem();
+        let id = task(&conn, "2026-03-02", "交周报", Some("09:30"), None);
+        db::set_done(&conn, id, true, "已交给王经理").expect("置完成失败");
+        let csv = export_csv(&conn).expect("导出不该失败");
+        let header = csv.lines().next().expect("应该有表头");
+        assert!(
+            header.ends_with(",done_note"),
+            "CSV 表头要加 done_note，实际：{header}"
+        );
+        assert!(csv.contains("已交给王经理"), "CSV 里要带上结果，实际：\n{csv}");
     }
 }
