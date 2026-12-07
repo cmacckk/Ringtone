@@ -169,6 +169,7 @@ pub fn run() {
             commands::count_tasks_by_day,
             commands::next_reminder,
             commands::task_stats,
+            commands::progress_rings,
             commands::holiday_info,
             commands::create_task,
             commands::update_task,

@@ -4,7 +4,7 @@
 //! 一旦出现 `2026-02-01 10:00:00` 与 `2026-02-01T10:00:00Z` 混排，
 //! 文本排序会把新写入的行排到最前面（`T` 0x54 > 空格 0x20）。
 
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
 
 /// 一天的毫秒数。只用于「跨到第二天」这类整数比较，不参与时区换算。
 pub const DAY_MS: i64 = 24 * 3600 * 1000;
@@ -60,6 +60,26 @@ pub fn shift_day(day: &str, delta_days: i64) -> Option<String> {
     let date = parse_day(day)?;
     let moved = date.checked_add_signed(Duration::days(delta_days))?;
     Some(moved.format("%Y-%m-%d").to_string())
+}
+
+/// 本周一（周一算一周的第一天）。
+pub fn week_start(day: &str) -> String {
+    let Some(d) = parse_day(day) else {
+        return day.to_string();
+    };
+    let back = d.weekday().num_days_from_monday() as i64;
+    shift_day(day, -back).unwrap_or_else(|| day.to_string())
+}
+
+/// 当月的最后一天。
+pub fn month_end(day: &str) -> Option<String> {
+    let d = parse_day(day)?;
+    let first_next = if d.month() == 12 {
+        NaiveDate::from_ymd_opt(d.year() + 1, 1, 1)?
+    } else {
+        NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1)?
+    };
+    Some(first_next.pred_opt()?.format("%Y-%m-%d").to_string())
 }
 
 /// 解析日期（已通过形状校验）。日期非法返回 `None`。

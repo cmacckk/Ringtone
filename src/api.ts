@@ -582,3 +582,16 @@ export const workspaceOpen = () => invoke<void>("workspace_open");
 
 /** 系统通知当前状态：ok / failed / unknown（桌面端按「上次实际有没有弹出去」判断） */
 export const osNotifyState = () => invoke<string>("os_notify_state");
+
+// ---------------------------------------------------------------- 完成度（v9）
+
+export type CountPair = { done: number; total: number };
+
+/** 日 / 周 / 月完成度快照（顶部三圆环用） */
+export type RingsSnapshot = {
+  day: CountPair;
+  week: CountPair;
+  month: CountPair;
+};
+
+export const progressRings = () => invoke<RingsSnapshot>("progress_rings");

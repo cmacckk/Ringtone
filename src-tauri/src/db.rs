@@ -577,6 +577,45 @@ pub fn count_by_day(conn: &Connection, from_day: &str, to_day: &str) -> Result<V
     Ok(out)
 }
 
+/// 一对「完成 / 总数」。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CountPair {
+    pub done: i64,
+    pub total: i64,
+}
+
+/// 顶部的三个圆环：日 / 周 / 月完成度。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProgressRings {
+    pub day: CountPair,
+    pub week: CountPair,
+    pub month: CountPair,
+}
+
+/// 把一段日期里每天的计数汇总成一对数字。空日不会出现在 `count_by_day` 的结果里，
+/// 所以「当天没任务」自然不计入分母。
+fn sum_count(conn: &Connection, from_day: &str, to_day: &str) -> Result<CountPair> {
+    let days = count_by_day(conn, from_day, to_day)?;
+    let total: i64 = days.iter().map(|d| d.total).sum();
+    let undone: i64 = days.iter().map(|d| d.undone).sum();
+    Ok(CountPair {
+        done: total - undone,
+        total,
+    })
+}
+
+/// 日 / 周 / 月完成度，口径与列表、周条、总览完全一致（都走 `count_by_day`）。
+pub fn progress_rings(conn: &Connection, today: &str) -> Result<ProgressRings> {
+    let day = sum_count(conn, today, today)?;
+    let week_from = time::week_start(today);
+    let week_to = time::shift_day(&week_from, 6).unwrap_or_else(|| today.to_string());
+    let week = sum_count(conn, &week_from, &week_to)?;
+    let month_from = format!("{}-01", &today[..10.min(today.len())]);
+    let month_to = time::month_end(today).unwrap_or_else(|| today.to_string());
+    let month = sum_count(conn, &month_from, &month_to)?;
+    Ok(ProgressRings { day, week, month })
+}
+
 /// `count_by_day` 一次最多扫多少天。
 const MAX_COUNT_DAYS: usize = 400;
 
@@ -3624,5 +3663,34 @@ mod tests {
             .expect("应返回被删的行");
         assert_eq!(gone.name, "周报.pdf");
         assert!(list_attachments(&conn, tid).expect("列表失败").is_empty());
+    }
+
+    #[test]
+    fn progress_rings_counts_today_and_skips_empty_days() {
+        let conn = mem();
+        let today = crate::time::today_local();
+        let a = task_at(&conn, "已完成", 0, "[0]");
+        let b = task_at(&conn, "未完成", 0, "[0]");
+        conn.execute(
+            "UPDATE tasks SET day = ?1 WHERE id IN (?2, ?3)",
+            params![today, a, b],
+        )
+        .unwrap();
+        set_done(&conn, a, true, "").unwrap();
+
+        let r = progress_rings(&conn, &today).unwrap();
+        assert_eq!(r.day, CountPair { done: 1, total: 2 });
+        assert_eq!(r.week.total, 2, "空日不计分母");
+        assert_eq!(r.week.done, 1);
+    }
+
+    #[test]
+    fn week_start_is_monday_across_year_boundary() {
+        assert_eq!(crate::time::week_start("2026-12-31"), "2026-12-28");
+        assert_eq!(
+            crate::time::shift_day("2026-12-28", 6).unwrap(),
+            "2027-01-03",
+            "跨年那周仍按周一~周日"
+        );
     }
 }

@@ -72,6 +72,13 @@ pub fn task_stats(state: State<'_, AppState>) -> Result<db::TaskStats, String> {
     db::task_stats(&conn).map_err(err)
 }
 
+/// 日 / 周 / 月完成度（顶部三个圆环）。
+#[tauri::command]
+pub fn progress_rings(state: State<'_, AppState>) -> Result<db::ProgressRings, String> {
+    let conn = state.conn.lock().map_err(err)?;
+    db::progress_rings(&conn, &time::today_local()).map_err(err)
+}
+
 /// 内置的节假日数据覆盖到哪几年（界面上给「工作日」与上下班提醒做提示用）。
 #[tauri::command]
 pub fn holiday_info() -> crate::holiday::HolidayInfo {
