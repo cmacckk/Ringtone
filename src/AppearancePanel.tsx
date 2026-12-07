@@ -123,6 +123,7 @@ export default function Appearance({ onClose }: { onClose: () => void }) {
             <label className="wide">
               字体名（CSS 的 font-family，可以逗号隔开写几个做回退）
               <input
+                type="text"
                 value={value.fontFamily}
                 placeholder={APPEARANCE_DEFAULTS.fontFamily}
                 onChange={(e) => update({ fontFamily: e.target.value })}
@@ -204,6 +205,7 @@ export default function Appearance({ onClose }: { onClose: () => void }) {
             <label className="wide">
               字体名
               <input
+                type="text"
                 value={value.floatFontFamily ?? ""}
                 placeholder="留空 = 跟主窗口一样"
                 onChange={(e) =>

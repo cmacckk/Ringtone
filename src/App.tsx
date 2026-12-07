@@ -939,6 +939,7 @@ export default function App() {
                   <div className="edit">
                     <div className="edit-row">
                       <input
+                        type="text"
                         className="edit-title"
                         value={editing.title}
                         autoFocus

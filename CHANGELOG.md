@@ -82,6 +82,13 @@
 
 ### Fixed
 
+- 亮色模式的悬停不再用 `filter: brightness()` 提亮（会把按钮提成白底、主按钮白字直接看不见）：
+  改成显式的 `--hover-bg` / `--accent-hover` / `--hover-danger` 三组色值，深色浅色各一套。
+- 详细编辑的**标题**输入框补上 `type="text"`（没写 type 时匹配不到输入框样式，外观和其它窗口不一致）；
+  `textarea` 与 `input[type=date]` 也纳入统一输入框样式（备注 / 完成结果 / 日期不再用浏览器原生外观）。
+- 「添加文件」改走 Rust 侧选文件（`blocking_pick_files`，与背景图 / 导入导出同一条路径）：
+  原来的 JS 原生对话框在无边框 / 置顶窗口上可能压到主窗口下面，看起来像点一下就卡死。
+
 - 打开附件不再经过 `cmd /C start`：改用 `rundll32 url.dll,FileProtocolHandler`，
   文件名里带 `&` / `|` / `>` 也不会被当成命令分隔符二次解析。
 - 重复任务展开查询加了部分索引 `idx_tasks_repeat_open`（schema v10）：顶部三圆环一次刷新

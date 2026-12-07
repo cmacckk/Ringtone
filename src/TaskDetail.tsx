@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
 import {
   Attachment,
-  addAttachments,
   advanceToJson,
   listAttachments,
   openAttachment,
+  pickAndAddAttachments,
   removeAttachment,
   revealAttachment,
   deleteTasks,
@@ -88,12 +87,10 @@ export default function TaskDetail({
 
   async function addFiles() {
     try {
-      const picked = await open({ multiple: true, title: "选择附件" });
-      if (picked === null) return;
-      const paths = Array.isArray(picked) ? picked : [picked];
-      if (paths.length === 0) return;
-      const added = await addAttachments(task.id, paths);
-      setAtts((prev) => [...prev, ...added]);
+      // 走 Rust 侧的选文件（和背景图同一条路径）：JS 的原生对话框在无边框/置顶窗口上
+      // 有时会压到窗口下面，用户以为卡死了。
+      const added = await pickAndAddAttachments(task.id);
+      if (added.length > 0) setAtts((prev) => [...prev, ...added]);
     } catch (e: unknown) {
       setErr(message(e));
     }
@@ -186,7 +183,7 @@ export default function TaskDetail({
       <div className="card">
         <label className="field">
           <span>标题</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+          <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
         </label>
         <label className="field">
           <span>备注（到点会一起推出去）</span>

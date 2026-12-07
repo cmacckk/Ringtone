@@ -595,3 +595,7 @@ export type RingsSnapshot = {
 };
 
 export const progressRings = () => invoke<RingsSnapshot>("progress_rings");
+
+/** 弹系统选文件框并直接加进某条提醒（Rust 侧弹窗，避免原生对话框被置顶窗口挡住） */
+export const pickAndAddAttachments = (taskId: number) =>
+  invoke<Attachment[]>("attachment_pick_and_add", { taskId });

@@ -851,6 +851,41 @@ pub fn attachment_add(
     Ok(out)
 }
 
+/// 弹「选文件」并直接加进某条提醒。
+///
+/// 为什么不让前端用 `plugin-dialog` 的 JS `open()`：那个原生对话框归当前窗口所有，
+/// 而主窗口是无边框、可置顶的；对话框偶尔会压在主窗口下面（或跑到屏幕外），
+/// 用户看不到它、主窗口又被模态挡住，表现就是「点添加文件卡死」。
+/// 这里改成和背景图 / 导入导出同一条已验证的路径：Rust 侧 `spawn_blocking` + `blocking_pick_files`。
+#[tauri::command]
+pub async fn attachment_pick_and_add(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: i64,
+) -> Result<Vec<db::Attachment>, String> {
+    let app_for_dialog = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .set_title("选择附件")
+            .blocking_pick_files()
+    })
+    .await
+    .map_err(|e| format!("打开选文件窗口失败：{e}"))?;
+    let Some(files) = picked else {
+        return Ok(Vec::new()); // 用户取消
+    };
+    let mut paths = Vec::with_capacity(files.len());
+    for f in files {
+        paths.push(file_path(f)?.display().to_string());
+    }
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    attachment_add(state, task_id, paths)
+}
+
 /// 删一条附件（先删记录，再删那一个文件）。
 #[tauri::command]
 pub fn attachment_remove(state: State<'_, AppState>, id: i64) -> Result<(), String> {

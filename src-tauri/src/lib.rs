@@ -184,6 +184,7 @@ pub fn run() {
             commands::workspace_open,
             commands::attachment_list,
             commands::attachment_add,
+            commands::attachment_pick_and_add,
             commands::attachment_remove,
             commands::attachment_open,
             commands::attachment_reveal,
