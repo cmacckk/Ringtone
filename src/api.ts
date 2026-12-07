@@ -512,3 +512,32 @@ export type HolidayInfo = {
 };
 /** 没有某一年的数据时，「工作日」会退化成「周一至周五」——界面要用这个提醒用户去更新数据 */
 export const holidayInfo = () => invoke<HolidayInfo>("holiday_info");
+
+// ---------------------------------------------------------------- 附件（v9）
+
+/** 一条已入库的附件（文件本体在工作区 `attachments/` 下）。 */
+export type Attachment = {
+  id: number;
+  task_id: number;
+  /** 原始文件名（同名复制会变成 `名字 (1).ext`） */
+  name: string;
+  /** 相对工作区的路径，`/` 分隔 */
+  rel_path: string;
+  size: number;
+  added_ms: number;
+};
+
+export const listAttachments = (taskId: number) =>
+  invoke<Attachment[]>("attachment_list", { taskId });
+
+/** 把外部文件复制进某条提醒（只复制、不移动；同名自动加序号） */
+export const addAttachments = (taskId: number, paths: string[]) =>
+  invoke<Attachment[]>("attachment_add", { taskId, paths });
+
+export const removeAttachment = (id: number) => invoke<void>("attachment_remove", { id });
+
+/** 用系统默认程序打开 */
+export const openAttachment = (id: number) => invoke<void>("attachment_open", { id });
+
+/** 在资源管理器里定位 */
+export const revealAttachment = (id: number) => invoke<void>("attachment_reveal", { id });

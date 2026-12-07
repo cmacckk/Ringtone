@@ -770,6 +770,92 @@ pub fn workspace_open(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- 附件（v9）
+
+/// 某条任务的附件列表。
+#[tauri::command]
+pub fn attachment_list(state: State<'_, AppState>, task_id: i64) -> Result<Vec<db::Attachment>, String> {
+    let conn = state.conn.lock().map_err(err)?;
+    db::list_attachments(&conn, task_id).map_err(err)
+}
+
+/// 把外部文件复制进某条任务的附件目录并登记。
+///
+/// 只复制、不移动；同名自动加 ` (1)`。落点由工作区决定，前端只需要给源路径。
+#[tauri::command]
+pub fn attachment_add(
+    state: State<'_, AppState>,
+    task_id: i64,
+    paths: Vec<String>,
+) -> Result<Vec<db::Attachment>, String> {
+    if paths.is_empty() {
+        return Err("没有收到要添加的文件".to_string());
+    }
+    // 锁顺序固定：先 conn，再 root
+    let conn = state.conn.lock().map_err(err)?;
+    let root = state.root.lock().map_err(err)?.clone();
+    let task = db::get(&conn, task_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("任务不存在：{task_id}"))?;
+
+    let mut out = Vec::new();
+    for p in &paths {
+        let (name, rel, size) =
+            workspace::copy_into_task_dir(&root, task_id, &task.title, std::path::Path::new(p))?;
+        out.push(db::insert_attachment(&conn, task_id, &name, &rel, size).map_err(err)?);
+    }
+    Ok(out)
+}
+
+/// 删一条附件（先删记录，再删那一个文件）。
+#[tauri::command]
+pub fn attachment_remove(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(err)?;
+    let root = state.root.lock().map_err(err)?.clone();
+    let Some(a) = db::delete_attachment(&conn, id).map_err(err)? else {
+        return Err(format!("附件不存在：{id}"));
+    };
+    let path = root.join(&a.rel_path);
+    if let Err(e) = std::fs::remove_file(&path) {
+        // 文件已经不在了不算失败：数据库记录删掉才是用户要的结果
+        eprintln!("[ringtone] 附件文件删除失败（{}）：{e}", path.display());
+    }
+    Ok(())
+}
+
+/// 用系统默认程序打开附件。
+#[tauri::command]
+pub fn attachment_open(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let (abs, _) = attachment_path(&state, id)?;
+    std::process::Command::new("cmd")
+        .args(["/C", "start", ""])
+        .arg(&abs)
+        .spawn()
+        .map_err(|e| format!("打开附件失败：{e}"))?;
+    Ok(())
+}
+
+/// 在资源管理器里定位附件。
+#[tauri::command]
+pub fn attachment_reveal(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let (abs, _) = attachment_path(&state, id)?;
+    std::process::Command::new("explorer")
+        .arg(format!("/select,{}", abs.display()))
+        .spawn()
+        .map_err(|e| format!("定位附件失败：{e}"))?;
+    Ok(())
+}
+
+fn attachment_path(state: &State<'_, AppState>, id: i64) -> Result<(PathBuf, db::Attachment), String> {
+    let conn = state.conn.lock().map_err(err)?;
+    let root = state.root.lock().map_err(err)?.clone();
+    let a = db::attachment(&conn, id)
+        .map_err(err)?
+        .ok_or_else(|| format!("附件不存在：{id}"))?;
+    let abs = root.join(&a.rel_path);
+    Ok((abs, a))
+}
+
 /// 应用数据目录（背景图、数据库都在里面）。
 ///
 /// 走 `crate::data_dir`：那里还认 `RINGTONE_DATA_DIR`（截图/演示用干净数据），
@@ -808,5 +894,28 @@ mod tests {
             validate_done_note(false, true, "").is_ok(),
             "关掉必填后允许空"
         );
+    }
+
+    #[test]
+    fn add_attachment_copies_and_dedupes() {
+        use crate::workspace;
+        let root = workspace::temp_dir_for_test("att");
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("src.pdf");
+        std::fs::write(&src, b"pdf").unwrap();
+
+        let (name, rel, size) =
+            workspace::copy_into_task_dir(&root, 7, "交周报", &src).expect("第一次复制失败");
+        assert_eq!(name, "src.pdf");
+        assert_eq!(size, 3);
+        assert!(root.join(&rel).exists(), "文件必须复制进工作区");
+
+        let (name2, rel2, _) =
+            workspace::copy_into_task_dir(&root, 7, "交周报", &src).expect("第二次复制失败");
+        assert_eq!(name2, "src (1).pdf", "同名要加序号");
+        assert_ne!(rel, rel2);
+        assert!(src.exists(), "原文件不能被移动或删除");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

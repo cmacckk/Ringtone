@@ -723,6 +723,86 @@ pub fn set_done(conn: &Connection, id: i64, done: bool, note: &str) -> Result<us
     Ok(affected)
 }
 
+// ---------------------------------------------------------------- 附件（v9）
+//
+// 文件本体在工作区 `attachments/` 下，这里只登记相对路径；
+// 删除附件时由命令层先删行、再删那一个文件。
+
+/// 一条已入库的附件。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Attachment {
+    pub id: i64,
+    pub task_id: i64,
+    /// 原始文件名（可能与磁盘上的不同：同名会加 ` (1)`）
+    pub name: String,
+    /// 相对工作区的路径（`/` 分隔）
+    pub rel_path: String,
+    pub size: i64,
+    pub added_ms: i64,
+}
+
+const SELECT_ATTACHMENT: &str =
+    "SELECT id, task_id, name, rel_path, size, added_ms FROM attachments";
+
+fn row_to_attachment(row: &rusqlite::Row<'_>) -> Result<Attachment> {
+    Ok(Attachment {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        name: row.get(2)?,
+        rel_path: row.get(3)?,
+        size: row.get(4)?,
+        added_ms: row.get(5)?,
+    })
+}
+
+/// 某条任务的附件（按添加时间升序）。
+pub fn list_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachment>> {
+    let sql = format!("{SELECT_ATTACHMENT} WHERE task_id = ?1 ORDER BY added_ms ASC, id ASC");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![task_id], row_to_attachment)?;
+    rows.collect()
+}
+
+/// 登记一条附件（文件已经复制好了）。
+pub fn insert_attachment(
+    conn: &Connection,
+    task_id: i64,
+    name: &str,
+    rel_path: &str,
+    size: i64,
+) -> Result<Attachment> {
+    let ts = now_ms();
+    conn.execute(
+        "INSERT INTO attachments (task_id, name, rel_path, size, added_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![task_id, name, rel_path, size, ts],
+    )?;
+    Ok(Attachment {
+        id: conn.last_insert_rowid(),
+        task_id,
+        name: name.to_string(),
+        rel_path: rel_path.to_string(),
+        size,
+        added_ms: ts,
+    })
+}
+
+/// 按 id 取一条附件。
+pub fn attachment(conn: &Connection, id: i64) -> Result<Option<Attachment>> {
+    let sql = format!("{SELECT_ATTACHMENT} WHERE id = ?1");
+    conn.query_row(&sql, params![id], row_to_attachment)
+        .optional()
+}
+
+/// 删一条附件记录；返回被删的那行（命令层要拿 `rel_path` 去删文件）。
+pub fn delete_attachment(conn: &Connection, id: i64) -> Result<Option<Attachment>> {
+    let Some(a) = attachment(conn, id)? else {
+        return Ok(None);
+    };
+    conn.execute("DELETE FROM attachments WHERE id = ?1", params![id])?;
+    Ok(Some(a))
+}
+
 /// 按明确 id 列表删除（不接受通配/条件删除）。
 pub fn delete_many(conn: &Connection, ids: &[i64]) -> Result<usize> {
     if ids.is_empty() {
@@ -3529,5 +3609,20 @@ mod tests {
             )
             .unwrap();
         assert_eq!(n, 1, "v9 必须给 attachments(task_id) 建索引");
+    }
+
+    #[test]
+    fn attachment_crud_round_trip() {
+        let conn = mem();
+        let tid = task_at(&conn, "交周报", 0, "[0]");
+        let a = insert_attachment(&conn, tid, "周报.pdf", "attachments/交周报#1/周报.pdf", 1234)
+            .expect("插入附件失败");
+        assert_eq!(list_attachments(&conn, tid).expect("列表失败").len(), 1);
+        assert_eq!(attachment(&conn, a.id).expect("查询失败").unwrap().size, 1234);
+        let gone = delete_attachment(&conn, a.id)
+            .expect("删除失败")
+            .expect("应返回被删的行");
+        assert_eq!(gone.name, "周报.pdf");
+        assert!(list_attachments(&conn, tid).expect("列表失败").is_empty());
     }
 }
