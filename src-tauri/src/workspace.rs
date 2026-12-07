@@ -101,11 +101,7 @@ pub fn read_pointer(app: &AppHandle) -> Result<Option<(PathBuf, Option<PathBuf>)
 }
 
 /// 写指针。迁移时先复制数据、**最后**才写指针：指针写成功才算迁移完成。
-pub fn write_pointer(
-    app: &AppHandle,
-    root: &Path,
-    previous: Option<&Path>,
-) -> Result<(), String> {
+pub fn write_pointer(app: &AppHandle, root: &Path, previous: Option<&Path>) -> Result<(), String> {
     let file = pointer_path(app)?;
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("建配置目录失败：{e}"))?;
@@ -279,7 +275,8 @@ pub fn copy_into_task_dir(
     title: &str,
     src: &Path,
 ) -> Result<(String, String, i64), String> {
-    let meta = std::fs::metadata(src).map_err(|e| format!("读不到文件（{}）：{e}", src.display()))?;
+    let meta =
+        std::fs::metadata(src).map_err(|e| format!("读不到文件（{}）：{e}", src.display()))?;
     if !meta.is_file() {
         return Err(format!("这不是文件：{}", src.display()));
     }

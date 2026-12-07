@@ -1051,6 +1051,9 @@ mod tests {
             header.ends_with(",done_note"),
             "CSV 表头要加 done_note，实际：{header}"
         );
-        assert!(csv.contains("已交给王经理"), "CSV 里要带上结果，实际：\n{csv}");
+        assert!(
+            csv.contains("已交给王经理"),
+            "CSV 里要带上结果，实际：\n{csv}"
+        );
     }
 }

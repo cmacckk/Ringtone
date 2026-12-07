@@ -11,9 +11,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::channel::{dingtalk, feishu};
 use crate::models::{Task, TaskInput};
 use crate::time;
-use crate::{
-    background, db, deliver, port, work, workspace,
-};
+use crate::{background, db, deliver, port, work, workspace};
 
 /// 全局状态：单连接 + 互斥锁（本地单机应用，够用且无连接池复杂度）。
 ///
@@ -684,7 +682,9 @@ pub fn workspace_info(
     state: State<'_, AppState>,
 ) -> Result<workspace::WorkspaceInfo, String> {
     let root = state.root.lock().map_err(err)?.clone();
-    let first_run = workspace::resolve(&app).map(|r| r.first_run).unwrap_or(false);
+    let first_run = workspace::resolve(&app)
+        .map(|r| r.first_run)
+        .unwrap_or(false);
     let previous = workspace::read_pointer(&app)?.and_then(|(_, prev)| prev);
     Ok(workspace::info(&root, first_run, previous))
 }
@@ -781,7 +781,10 @@ pub fn workspace_open(state: State<'_, AppState>) -> Result<(), String> {
 
 /// 某条任务的附件列表。
 #[tauri::command]
-pub fn attachment_list(state: State<'_, AppState>, task_id: i64) -> Result<Vec<db::Attachment>, String> {
+pub fn attachment_list(
+    state: State<'_, AppState>,
+    task_id: i64,
+) -> Result<Vec<db::Attachment>, String> {
     let conn = state.conn.lock().map_err(err)?;
     db::list_attachments(&conn, task_id).map_err(err)
 }
@@ -853,7 +856,10 @@ pub fn attachment_reveal(state: State<'_, AppState>, id: i64) -> Result<(), Stri
     Ok(())
 }
 
-fn attachment_path(state: &State<'_, AppState>, id: i64) -> Result<(PathBuf, db::Attachment), String> {
+fn attachment_path(
+    state: &State<'_, AppState>,
+    id: i64,
+) -> Result<(PathBuf, db::Attachment), String> {
     let conn = state.conn.lock().map_err(err)?;
     let root = state.root.lock().map_err(err)?.clone();
     let a = db::attachment(&conn, id)

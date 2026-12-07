@@ -101,11 +101,7 @@ pub struct Delivery {
 ///
 /// 单独抽出来是为了可测：真正的弹通知要 `AppHandle`，但结果映射不需要。
 /// `prefix` 只进 `detail`（区分「本机通知」与其它来源）。
-pub(crate) fn delivery_from_os(
-    late: bool,
-    res: Result<(), String>,
-    prefix: &str,
-) -> Delivery {
+pub(crate) fn delivery_from_os(late: bool, res: Result<(), String>, prefix: &str) -> Delivery {
     match res {
         Ok(()) => Delivery {
             ok: true,
@@ -390,7 +386,10 @@ fn exhaust(
 ) -> Result<Outcome, String> {
     let detail = format!("全渠道失败，最后一条：{retry}：{err}；本机通知已在到点时送达");
     FAILURES.fetch_add(1, Ordering::Relaxed);
-    eprintln!("[ringtone] 全渠道失败（本机通知已送达）：{}（{}）", job.title, err);
+    eprintln!(
+        "[ringtone] 全渠道失败（本机通知已送达）：{}（{}）",
+        job.title, err
+    );
     let state = app.state::<AppState>();
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     // 本机通知已经送达，所以这条实例算「已提醒」；渠道失败只体现在红点与日志里。
@@ -551,6 +550,10 @@ mod tests {
         let bad = delivery_from_os(false, Err("没权限".into()), "本机通知");
         assert!(!bad.ok);
         assert_eq!(bad.result, "failed");
-        assert!(bad.detail.contains("没权限"), "失败原因要带出来：{}", bad.detail);
+        assert!(
+            bad.detail.contains("没权限"),
+            "失败原因要带出来：{}",
+            bad.detail
+        );
     }
 }

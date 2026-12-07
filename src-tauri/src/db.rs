@@ -496,7 +496,11 @@ pub fn done_note_required(conn: &Connection) -> Result<bool> {
 
 /// 改「必须填结果」开关。
 pub fn set_done_note_required(conn: &Connection, required: bool) -> Result<()> {
-    setting_set(conn, DONE_NOTE_REQUIRED_KEY, if required { "1" } else { "0" })
+    setting_set(
+        conn,
+        DONE_NOTE_REQUIRED_KEY,
+        if required { "1" } else { "0" },
+    )
 }
 
 /// 删一个设置项（没存过也不报错）。
@@ -914,7 +918,13 @@ pub fn set_occurrence_done(
     conn.execute(
         "INSERT OR IGNORE INTO occurrences (task_id, fire_at_ms, state, done_ms, done_note) \
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![task_id, fire_at, OccurrenceState::Skipped.as_str(), ts, note],
+        params![
+            task_id,
+            fire_at,
+            OccurrenceState::Skipped.as_str(),
+            ts,
+            note
+        ],
     )?;
     Ok(1)
 }
@@ -3596,10 +3606,7 @@ mod tests {
         set_occurrence_done(&conn, id, &today, true, "今天有告警").expect("今天完成失败");
         let y = list_by_day(&conn, &yesterday).unwrap();
         let t = list_by_day(&conn, &today).unwrap();
-        assert_eq!(
-            y.iter().find(|x| x.id == id).unwrap().done_note,
-            "昨天正常"
-        );
+        assert_eq!(y.iter().find(|x| x.id == id).unwrap().done_note, "昨天正常");
         assert_eq!(
             t.iter().find(|x| x.id == id).unwrap().done_note,
             "今天有告警",
@@ -3654,10 +3661,19 @@ mod tests {
     fn attachment_crud_round_trip() {
         let conn = mem();
         let tid = task_at(&conn, "交周报", 0, "[0]");
-        let a = insert_attachment(&conn, tid, "周报.pdf", "attachments/交周报#1/周报.pdf", 1234)
-            .expect("插入附件失败");
+        let a = insert_attachment(
+            &conn,
+            tid,
+            "周报.pdf",
+            "attachments/交周报#1/周报.pdf",
+            1234,
+        )
+        .expect("插入附件失败");
         assert_eq!(list_attachments(&conn, tid).expect("列表失败").len(), 1);
-        assert_eq!(attachment(&conn, a.id).expect("查询失败").unwrap().size, 1234);
+        assert_eq!(
+            attachment(&conn, a.id).expect("查询失败").unwrap().size,
+            1234
+        );
         let gone = delete_attachment(&conn, a.id)
             .expect("删除失败")
             .expect("应返回被删的行");
