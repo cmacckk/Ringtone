@@ -12,8 +12,17 @@ import {
   MouseButton,
   WorkSchedule,
   WorkStatus,
+  WorkspaceInfo,
   backgroundClear,
   backgroundPick,
+  doneNoteRequired,
+  osNotifyState,
+  setDoneNoteRequired,
+  workspaceInfo,
+  workspaceOpen,
+  workspacePick,
+  workspaceSet,
+  workspaceValidate,
   exportTasks,
   floatShow,
   getFloatHotkey,
@@ -104,6 +113,83 @@ export default function Prefs({ onChanged }: { onChanged?: () => void }) {
   /** 节假日数据覆盖到哪几年（用来说清「跳过节假日」到底算不算得上） */
   const [holiday, setHoliday] = useState<HolidayInfo | null>(null);
   const [autostart, setAutostart] = useState(false);
+  /** 当前工作区（待办与附件都在这儿） */
+  const [ws, setWs] = useState<WorkspaceInfo | null>(null);
+  /** 勾完成是否必须填结果 */
+  const [noteReq, setNoteReq] = useState(true);
+  /** 系统通知状态：ok / failed / unknown */
+  const [osState, setOsState] = useState("unknown");
+
+  useEffect(() => {
+    workspaceInfo()
+      .then(setWs)
+      .catch((e: unknown) => setErr(message(e)));
+    doneNoteRequired()
+      .then(setNoteReq)
+      .catch(() => {});
+    osNotifyState()
+      .then(setOsState)
+      .catch(() => {});
+  }, []);
+
+  async function copyWorkspacePath() {
+    if (!ws) return;
+    try {
+      await navigator.clipboard.writeText(ws.path);
+      setOk("路径已复制");
+    } catch {
+      setErr("复制失败，可以手动选中路径");
+    }
+  }
+
+  async function changeWorkspace() {
+    setErr("");
+    setOk("");
+    try {
+      const picked = await workspacePick();
+      if (!picked) return;
+      const verdict = await workspaceValidate(picked);
+      if (!verdict.writable) {
+        setErr(verdict.message);
+        return;
+      }
+      // 目标已有数据库 -> 直接复用（migrate=false）；空文件夹 -> 复制过去（migrate=true）
+      const migrate = !verdict.has_db;
+      const tip = verdict.has_db
+        ? "这个文件夹里已经有 Ringtone 数据，将直接切换过去（当前数据不迁移）。继续？"
+        : "把当前数据（数据库 + 附件）复制到新文件夹并切换过去？旧文件夹不会被删除。";
+      if (!window.confirm(tip)) return;
+      const next = await workspaceSet(picked, migrate);
+      setWs(next);
+      setOk(migrate ? "已迁移到新工作区" : "已切换到已有工作区");
+      onChanged?.();
+    } catch (e: unknown) {
+      setErr(message(e));
+    }
+  }
+
+  async function backToPrevious() {
+    if (!ws?.previous) return;
+    if (!window.confirm(`切回上一处工作区？\n${ws.previous}`)) return;
+    setErr("");
+    try {
+      setWs(await workspaceSet(ws.previous, false));
+      setOk("已切回上一处工作区");
+      onChanged?.();
+    } catch (e: unknown) {
+      setErr(message(e));
+    }
+  }
+
+  async function toggleNoteReq(next: boolean) {
+    try {
+      await setDoneNoteRequired(next);
+      setNoteReq(next);
+      setOk("已保存");
+    } catch (e: unknown) {
+      setErr(message(e));
+    }
+  }
 
   // 初始化：快捷键（含鼠标侧键）、上下班设置、背景图
   useEffect(() => {
@@ -318,6 +404,65 @@ export default function Prefs({ onChanged }: { onChanged?: () => void }) {
     <>
       {err ? <div className="error">{err}</div> : null}
       {ok ? <div className="ok-line">{ok}</div> : null}
+
+      <div className="card">
+        <div className="card-head">
+          <strong>工作区</strong>
+          <span className="muted">待办与附件都存这里</span>
+        </div>
+        <div className="path-chip" title={ws?.path ?? ""}>
+          {ws?.path ?? "读取中…"}
+        </div>
+        <div className="row">
+          <button type="button" disabled={!ws} onClick={() => void copyWorkspacePath()}>
+            复制路径
+          </button>
+          <button type="button" onClick={() => void workspaceOpen()}>
+            打开文件夹
+          </button>
+          <span className="spacer" />
+          <button type="button" className="primary" onClick={() => void changeWorkspace()}>
+            更换 / 迁移…
+          </button>
+        </div>
+        {ws?.previous ? (
+          <div className="row">
+            <span className="muted" title={ws.previous}>
+              上一处：{ws.previous}
+            </span>
+            <span className="spacer" />
+            <button type="button" onClick={() => void backToPrevious()}>
+              切回
+            </button>
+          </div>
+        ) : null}
+        <div className="hint">
+          换电脑时把整个文件夹拷走，再指到新位置即可；迁移只复制，不会删除旧文件夹。
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <strong>完成结果</strong>
+          <span className="muted">勾完成时填写的那句话</span>
+        </div>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={noteReq}
+            onChange={(e) => void toggleNoteReq(e.target.checked)}
+          />
+          <span>完成后必须填写结果（默认开启）</span>
+        </label>
+        {osState !== "ok" ? (
+          <div className="hint">
+            系统通知：
+            {osState === "failed"
+              ? "上次没能弹出来（到点可能收不到提醒，检查系统「专注助手 / 通知」设置）"
+              : "还没发过本机通知，到点后会记下结果"}
+          </div>
+        ) : null}
+      </div>
 
       <div className="card">
         <div className="card-head">

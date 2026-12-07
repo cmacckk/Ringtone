@@ -541,3 +541,44 @@ export const openAttachment = (id: number) => invoke<void>("attachment_open", { 
 
 /** 在资源管理器里定位 */
 export const revealAttachment = (id: number) => invoke<void>("attachment_reveal", { id });
+
+// ---------------------------------------------------------------- 工作区（v9）
+
+export type WorkspaceInfo = {
+  /** 工作区根（绝对路径） */
+  path: string;
+  /** 还没选过（首次运行） */
+  first_run: boolean;
+  attachments_dir: string;
+  exports_dir: string;
+  /** 迁移后可一键切回的上一处 */
+  previous: string | null;
+};
+
+export type WorkspaceCheck = {
+  writable: boolean;
+  has_db: boolean;
+  message: string;
+};
+
+export const workspaceInfo = () => invoke<WorkspaceInfo>("workspace_info");
+
+/** 弹目录选择框；取消返回 null */
+export const workspacePick = () => invoke<string | null>("workspace_pick");
+
+export const workspaceValidate = (path: string) =>
+  invoke<WorkspaceCheck>("workspace_validate", { path });
+
+/**
+ * 设置 / 迁移工作区。
+ *
+ * `migrate = true`：目标必须是空文件夹 → 复制过去（热迁移，不重启）。
+ * `migrate = false`：目标已有数据 → 直接复用；没有 → 同样复制，不会让数据凭空消失。
+ */
+export const workspaceSet = (path: string, migrate: boolean) =>
+  invoke<WorkspaceInfo>("workspace_set", { path, migrate });
+
+export const workspaceOpen = () => invoke<void>("workspace_open");
+
+/** 系统通知当前状态：ok / failed / unknown（桌面端按「上次实际有没有弹出去」判断） */
+export const osNotifyState = () => invoke<string>("os_notify_state");

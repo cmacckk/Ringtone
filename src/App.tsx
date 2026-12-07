@@ -11,6 +11,7 @@ import AdvanceSelect from "./Advance";
 import NotifyPicker from "./Notify";
 import DoneNote from "./DoneNote";
 import TaskDetail from "./TaskDetail";
+import Welcome from "./Welcome";
 import {
   DayCount,
   NextReminder,
@@ -18,6 +19,7 @@ import {
   Task,
   TaskStats,
   WorkStatus,
+  WorkspaceInfo,
   KIND_LABEL,
   advanceToJson,
   countTasksByDay,
@@ -44,6 +46,7 @@ import {
   toggleFloat,
   updateTask,
   workStatus,
+  workspaceInfo,
 } from "./api";
 import {
   advanceLabel,
@@ -151,6 +154,9 @@ export default function App() {
   const openComposerRef = useRef<() => void>(() => {});
   /** 外观里的「任务配色」开关（关掉就只剩星标 + 紧急强调，不刷 8 种颜色） */
   const [colorsOn, setColorsOn] = useState(() => loadAppearance().taskColors);
+  /** 工作区信息：首次运行要先引导用户选文件夹 */
+  const [ws, setWs] = useState<WorkspaceInfo | null>(null);
+  const [wsChecked, setWsChecked] = useState(false);
   /** 详细编辑面板：`null` = 关着 */
   const [detail, setDetail] = useState<Task | null>(null);
   /** 正在填完成结果的那条任务；`null` = 弹框关着 */
@@ -180,6 +186,12 @@ export default function App() {
     doneNoteRequired()
       .then(setNoteRequired)
       .catch(() => setNoteRequired(true));
+    workspaceInfo()
+      .then((i) => {
+        setWs(i);
+        setWsChecked(true);
+      })
+      .catch(() => setWsChecked(true));
   }, []);
 
   const reload = useCallback(async (d: string) => {
@@ -617,6 +629,27 @@ export default function App() {
   const workLeft = work
     ? humanSpan(Math.max(0, Math.round((work.left_ms - (nowMs - workAt)) / 1000)))
     : "";
+
+  // 首次运行：先让用户把数据文件夹定下来（也可以直接用默认位置）。
+  if (wsChecked && ws?.first_run) {
+    return (
+      <div className="app">
+        {backdrop}
+        <Welcome
+          info={ws}
+          onDone={() => {
+            void workspaceInfo()
+              .then((i) => {
+                setWs(i);
+                if (i.first_run) setWsChecked(false);
+              })
+              .catch((e: unknown) => setErr(message(e)));
+            void reload(today);
+          }}
+        />
+      </div>
+    );
+  }
 
   // 详细编辑面板放在最前面判：它和设置 / 外观 / 总览一样是全屏的，同时只开一个。
   if (detail) {

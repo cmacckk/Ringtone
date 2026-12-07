@@ -1831,3 +1831,59 @@ button.star-btn:hover:not(:disabled) {
   font-size: calc(11px * var(--fs-k, 1));
   color: var(--text-3);
 }
+
+/* ---------- 首启工作区引导 ---------- */
+
+.welcome {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+
+.welcome-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.welcome-card h1 {
+  margin: 0;
+  font-size: calc(16px * var(--fs-k, 1));
+}
+
+.welcome-text {
+  margin: 0;
+  font-size: calc(12px * var(--fs-k, 1));
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.welcome-path {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+.welcome-foot {
+  margin: 0;
+  font-size: calc(11px * var(--fs-k, 1));
+  color: var(--text-3);
+}
+
+.path-chip {
+  padding: 8px 10px;
+  font-size: calc(11px * var(--fs-k, 1));
+  color: var(--text-2);
+  background: var(--card-2);
+  border-radius: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
