@@ -123,7 +123,10 @@ pub fn resolve(app: &AppHandle) -> Result<Resolved, String> {
     if let Some(root) = env_root() {
         return Ok(Resolved {
             root,
-            first_run: false,
+            // 截图用：`RINGTONE_FORCE_FIRST_RUN=1` 时把引导也拍下来（与 RINGTONE_DATA_DIR 同级别口子）
+            first_run: std::env::var("RINGTONE_FORCE_FIRST_RUN")
+                .map(|v| v.trim() == "1")
+                .unwrap_or(false),
         });
     }
     // 指针损坏不能让应用起不来：退回默认目录并让用户重新选一次。

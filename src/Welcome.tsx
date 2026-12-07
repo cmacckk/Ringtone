@@ -31,10 +31,16 @@ export default function Welcome({
   const [err, setErr] = useState("");
 
   useEffect(() => {
+    // 默认位置就是「本次启动已经在用的这个库」，它一定已经有 ringtone.db。
+    // 对它报「已有数据」只会让新用户以为装过一次，所以只在用户选了别的文件夹时才预检。
+    if (path === info.path) {
+      setCheck(null);
+      return;
+    }
     workspaceValidate(path)
       .then(setCheck)
       .catch((e: unknown) => setErr(message(e)));
-  }, [path]);
+  }, [path, info.path]);
 
   async function pick() {
     try {
