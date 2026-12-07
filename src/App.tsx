@@ -9,6 +9,8 @@ import WeekStrip from "./WeekStrip";
 import RepeatEditor from "./Repeat";
 import AdvanceSelect from "./Advance";
 import NotifyPicker from "./Notify";
+import DoneNote from "./DoneNote";
+import TaskDetail from "./TaskDetail";
 import {
   DayCount,
   NextReminder,
@@ -21,6 +23,7 @@ import {
   countTasksByDay,
   createTask,
   deleteTasks,
+  doneNoteRequired,
   failureCount,
   floatVisible,
   hideMain,
@@ -148,6 +151,12 @@ export default function App() {
   const openComposerRef = useRef<() => void>(() => {});
   /** 外观里的「任务配色」开关（关掉就只剩星标 + 紧急强调，不刷 8 种颜色） */
   const [colorsOn, setColorsOn] = useState(() => loadAppearance().taskColors);
+  /** 详细编辑面板：`null` = 关着 */
+  const [detail, setDetail] = useState<Task | null>(null);
+  /** 正在填完成结果的那条任务；`null` = 弹框关着 */
+  const [doneTarget, setDoneTarget] = useState<Task | null>(null);
+  /** 勾完成是否必须填写结果（后端 `done.note_required`，默认开） */
+  const [noteRequired, setNoteRequired] = useState(true);
 
   // 「今天」不是常数：跨天、或者系统时间被校准（虚拟机挂起 / 睡眠唤醒之后很常见）都会变。
   // 只在挂载时算一次的话，常驻托盘的窗口会一直把昨天当今天——今日进度、周条的今天高亮、
@@ -168,6 +177,9 @@ export default function App() {
         setDay(d);
       })
       .catch((e: unknown) => setErr(message(e)));
+    doneNoteRequired()
+      .then(setNoteRequired)
+      .catch(() => setNoteRequired(true));
   }, []);
 
   const reload = useCallback(async (d: string) => {
@@ -221,7 +233,10 @@ export default function App() {
 
   // 托盘菜单里的「打开设置」：Rust 侧只能发事件，面板得前端自己开
   useEffect(() => {
-    const off = listen("ui://open-settings", () => setShowSettings(true));
+    const off = listen("ui://open-settings", () => {
+      setDetail(null);
+      setShowSettings(true);
+    });
     return () => {
       void off.then((un) => un());
     };
@@ -229,7 +244,12 @@ export default function App() {
 
   // 浮窗里右键「添加任务」/「设置」：同一 origin，`localStorage` 广播一下就行（见 `sync.ts`）
   useEffect(() => watchFocusComposer(() => openComposerRef.current()), []);
-  useEffect(() => watchOpenSettings(() => setShowSettings(true)), []);
+  useEffect(() =>
+    watchOpenSettings(() => {
+      setDetail(null);
+      setShowSettings(true);
+    }),
+  []);
 
   // 背景图：图片本体存在后端（应用目录里那份拷贝），前端只拿 data URL + 浓度。
   // 另一个窗口（浮窗）改了图片/浓度会 ping 过来，见 `sync.ts` 的 `watchPhoto`。
@@ -399,20 +419,41 @@ export default function App() {
     await reload(landed);
   }
 
-  async function onToggle(task: Task) {
+  /** 真去落库：勾完成 / 取消完成 / 填完结果后保存都走这里 */
+  async function applyDone(task: Task, done: boolean, note?: string | null) {
     try {
-      // 重复任务勾的是「完成本次」：只结算这一天，系列继续（下拉里改规则、或下面「停止重复」才是真停）。
-      // 普通任务勾的就是整个任务。判断用 `repeat_rule` 而不是 `repeated`：
-      // 重复任务**起始日**那行 `repeated` 是 false，但勾选含义同样是「完成本次」。
+      // 重复任务勾的是「完成本次」：只结算这一天，系列继续。
+      // 判断用 `repeat_rule` 而不是 `repeated`：重复任务**起始日**那行 `repeated` 是 false，
+      // 但勾选含义同样是「完成本次」。
       if (task.repeat_rule !== null) {
-        await setOccurrenceDone(task.id, day, !task.done);
+        await setOccurrenceDone(task.id, day, done, note ?? undefined);
       } else {
-        await setTaskDone(task.id, !task.done);
+        await setTaskDone(task.id, done, note ?? undefined);
       }
+      setDoneTarget(null);
       await reload(day);
     } catch (e: unknown) {
       setErr(message(e));
     }
+  }
+
+  async function onToggle(task: Task) {
+    // 取消完成不需要写结果，直接落库。
+    if (task.done) {
+      await applyDone(task, false);
+      return;
+    }
+    // 标记完成 → 先弹「完成结果」框（必填或可跳过由后端设置决定）。
+    setErr("");
+    setDoneTarget(task);
+  }
+
+  /** 同时只开一个全屏面板（设置 / 外观 / 总览 / 详情），避免叠两层 */
+  function openDetail(t: Task) {
+    setShowSettings(false);
+    setShowAppearance(false);
+    setShowOverview(false);
+    setDetail(t);
   }
 
   async function onStopRepeat(id: number) {
@@ -565,6 +606,7 @@ export default function App() {
           : taskMenu(menu.task, {
               star: () => void onStar(menu.task as Task),
               edit: () => openEditor(menu.task as Task),
+              detail: () => openDetail(menu.task as Task),
               done: () => void onToggle(menu.task as Task),
               remove: () => void onRemove((menu.task as Task).id),
             })
@@ -575,6 +617,26 @@ export default function App() {
   const workLeft = work
     ? humanSpan(Math.max(0, Math.round((work.left_ms - (nowMs - workAt)) / 1000)))
     : "";
+
+  // 详细编辑面板放在最前面判：它和设置 / 外观 / 总览一样是全屏的，同时只开一个。
+  if (detail) {
+    return (
+      <div className="app">
+        {backdrop}
+        <TitleBar />
+        <TaskDetail
+          task={detail}
+          day={day}
+          kinds={kinds}
+          onClose={() => setDetail(null)}
+          onSaved={() => {
+            setDetail(null);
+            void reload(day);
+          }}
+        />
+      </div>
+    );
+  }
 
   if (showSettings) {
     return (
@@ -589,6 +651,10 @@ export default function App() {
         <Settings
           onClose={() => {
             setShowSettings(false);
+            // 设置里可能改过「完成必须填结果」，回来时同步一次，别用挂载时的旧值
+            doneNoteRequired()
+              .then(setNoteRequired)
+              .catch(() => {});
             void reload(day);
           }}
         />
@@ -880,11 +946,16 @@ export default function App() {
                     <div className="task-main">
                       <span
                         className="title"
-                        title="双击可编辑（含重复规则）"
-                        onDoubleClick={() => openEditor(t)}
+                        title="双击查看详情（备注 / 重复规则 / 完成结果）"
+                        onDoubleClick={() => openDetail(t)}
                       >
                         {t.title}
                       </span>
+                      {t.done && t.done_note ? (
+                        <span className="done-note-line" title={t.done_note}>
+                          {t.done_note}
+                        </span>
+                      ) : null}
                       {repeatText || advance || notifyText ? (
                         <span className="meta">
                           {repeatText ? (
@@ -1024,6 +1095,15 @@ export default function App() {
           </span>
         </div>
       </div>
+      {doneTarget ? (
+        <DoneNote
+          title={doneTarget.title}
+          initial={doneTarget.done_note}
+          required={noteRequired}
+          onCancel={() => setDoneTarget(null)}
+          onConfirm={(note) => void applyDone(doneTarget, true, note)}
+        />
+      ) : null}
       {menuLayer}
     </div>
   );
@@ -1032,11 +1112,18 @@ export default function App() {
 /** 任务行的右键菜单：只放真能在这行上干的事 */
 function taskMenu(
   t: Task,
-  actions: { star: () => void; edit: () => void; done: () => void; remove: () => void },
+  actions: {
+    star: () => void;
+    edit: () => void;
+    detail: () => void;
+    done: () => void;
+    remove: () => void;
+  },
 ): CtxItem[] {
   return [
     { label: t.star ? "取消重点" : "标记重点", onPick: actions.star },
-    { label: "编辑（重复规则 / 提醒）", onPick: actions.edit },
+    { label: "详细编辑…", onPick: actions.detail },
+    { label: "快速改标题 / 时间", onPick: actions.edit },
     {
       label: t.done ? "取消完成" : "标记完成",
       onPick: actions.done,

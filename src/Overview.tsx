@@ -275,7 +275,15 @@ export default function Overview({
             {picked.map((t) => (
               <div key={t.id} className={t.done ? "day-task done" : "day-task"}>
                 <span className="dt-time">{hmFromMs(t.due_at_ms) || "—"}</span>
-                <span className="dt-title">{t.title}</span>
+                <span className="dt-title">
+                  {t.title}
+                  {t.done && t.done_note ? (
+                    <span className="dt-note" title={t.done_note}>
+                      {" · "}
+                      {t.done_note}
+                    </span>
+                  ) : null}
+                </span>
                 {t.repeat_rule !== null ? (
                   <span className="chip" title="重复任务（这天是展开出来的一天）">
                     <IconRepeat size={10} />
