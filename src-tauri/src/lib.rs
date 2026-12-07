@@ -165,6 +165,8 @@ pub fn run() {
             commands::create_task,
             commands::update_task,
             commands::set_task_done,
+            commands::done_note_required,
+            commands::set_done_note_required,
             commands::set_task_star,
             commands::set_occurrence_done,
             commands::stop_repeat,

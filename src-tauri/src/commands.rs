@@ -91,11 +91,43 @@ pub fn update_task(
 }
 
 #[tauri::command]
-pub fn set_task_done(state: State<'_, AppState>, id: i64, done: bool) -> Result<(), String> {
+pub fn set_task_done(
+    state: State<'_, AppState>,
+    id: i64,
+    done: bool,
+    note: Option<String>,
+) -> Result<(), String> {
+    let note = note.unwrap_or_default();
     let conn = state.conn.lock().map_err(err)?;
-    let n = db::set_done(&conn, id, done, "").map_err(err)?;
+    let required = db::done_note_required(&conn).map_err(err)?;
+    validate_done_note(required, done, &note)?;
+    let n = db::set_done(&conn, id, done, &note).map_err(err)?;
     if n == 0 {
         return Err(format!("任务不存在：{id}"));
+    }
+    Ok(())
+}
+
+/// 勾完成时是不是必须写一句结果。前端用它决定弹框要不要拦空白。
+#[tauri::command]
+pub fn done_note_required(state: State<'_, AppState>) -> Result<bool, String> {
+    let conn = state.conn.lock().map_err(err)?;
+    db::done_note_required(&conn).map_err(err)
+}
+
+/// 改「完成必须填写结果」开关。
+#[tauri::command]
+pub fn set_done_note_required(state: State<'_, AppState>, required: bool) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(err)?;
+    db::set_done_note_required(&conn, required).map_err(err)
+}
+
+/// 结果必填的统一校验（命令层先拦一道，前端正常路径会在弹框里拦住）。
+///
+/// 只看「标记完成」这一刻：取消完成不该被拦，关掉必填后也不该被拦。
+pub(crate) fn validate_done_note(required: bool, done: bool, note: &str) -> Result<(), String> {
+    if required && done && note.trim().is_empty() {
+        return Err("请填写完成结果".to_string());
     }
     Ok(())
 }
@@ -128,10 +160,14 @@ pub fn set_occurrence_done(
     task_id: i64,
     day: String,
     done: bool,
+    note: Option<String>,
 ) -> Result<(), String> {
     time::validate_day(&day)?;
+    let note = note.unwrap_or_default();
     let conn = state.conn.lock().map_err(err)?;
-    db::set_occurrence_done(&conn, task_id, &day, done, "").map_err(err)?;
+    let required = db::done_note_required(&conn).map_err(err)?;
+    validate_done_note(required, done, &note)?;
+    db::set_occurrence_done(&conn, task_id, &day, done, &note).map_err(err)?;
     Ok(())
 }
 
@@ -695,4 +731,31 @@ fn app_dir(app: &AppHandle) -> Result<PathBuf, String> {
 fn file_path(p: tauri_plugin_dialog::FilePath) -> Result<PathBuf, String> {
     p.into_path()
         .map_err(|e| format!("这个位置不是本地路径：{e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_done_note;
+
+    #[test]
+    fn required_rejects_empty_and_whitespace() {
+        assert!(validate_done_note(true, true, "").is_err());
+        assert!(
+            validate_done_note(true, true, "   \n").is_err(),
+            "只有空白也算没填"
+        );
+        assert!(validate_done_note(true, true, "已上线").is_ok());
+    }
+
+    #[test]
+    fn required_ignores_undo_and_optional() {
+        assert!(
+            validate_done_note(true, false, "").is_ok(),
+            "取消完成不该被拦"
+        );
+        assert!(
+            validate_done_note(false, true, "").is_ok(),
+            "关掉必填后允许空"
+        );
+    }
 }

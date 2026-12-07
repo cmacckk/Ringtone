@@ -84,6 +84,13 @@ export type Task = {
    */
   repeated: boolean;
   done: boolean;
+  /**
+   * 完成结果。
+   *
+   * 非重复任务来自 `tasks.done_note`；重复任务来自**当天实例**的 `done_note`，
+   * 由后端按天填好，前端直接展示即可。取消完成后仍保留旧值，供再次勾选时预填。
+   */
+  done_note: string;
   created_ms: number;
   updated_ms: number;
 };
@@ -117,16 +124,23 @@ export const createTask = (input: TaskInput) => invoke<Task>("create_task", { in
 export const updateTask = (id: number, input: TaskInput) =>
   invoke<Task | null>("update_task", { id, input });
 
-export const setTaskDone = (id: number, done: boolean) =>
-  invoke<void>("set_task_done", { id, done });
+export const setTaskDone = (id: number, done: boolean, note?: string) =>
+  invoke<void>("set_task_done", { id, done, note: note ?? null });
 
 /**
  * 「完成本次」：只把那一天算完成，重复系列继续。
  *
  * 只对重复任务有意义——普通任务统一走 `setTaskDone`（那是完成整个任务）。
  */
-export const setOccurrenceDone = (taskId: number, day: string, done: boolean) =>
-  invoke<void>("set_occurrence_done", { taskId, day, done });
+export const setOccurrenceDone = (taskId: number, day: string, done: boolean, note?: string) =>
+  invoke<void>("set_occurrence_done", { taskId, day, done, note: note ?? null });
+
+/** 勾完成时是否必须填写结果（默认 true） */
+export const doneNoteRequired = () => invoke<boolean>("done_note_required");
+
+/** 改「完成后必须填写结果」开关 */
+export const setDoneNoteRequired = (required: boolean) =>
+  invoke<void>("set_done_note_required", { required });
 
 /** 标记 / 取消「重点」（只影响外观） */
 export const setTaskStar = (id: number, star: boolean) =>
