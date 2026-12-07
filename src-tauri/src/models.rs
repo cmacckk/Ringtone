@@ -33,6 +33,12 @@ pub struct Task {
     #[serde(default)]
     pub repeated: bool,
     pub done: bool,
+    /// 完成结果（勾完成时填的那句话）。
+    ///
+    /// 非重复任务取 `tasks.done_note`；重复任务取**当天那条** `occurrences.done_note`，
+    /// 由 `db::tasks_on_day` 按任务类型填好，前端不需要自己判断从哪取。
+    #[serde(default)]
+    pub done_note: String,
     pub created_ms: i64,
     pub updated_ms: i64,
 }

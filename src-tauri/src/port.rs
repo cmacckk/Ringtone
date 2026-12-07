@@ -171,7 +171,7 @@ pub fn import(conn: &Connection, filename: &str, text: &str) -> Result<ImportSum
             Ok(task) => {
                 if d.done {
                     // 导入的「已完成」要落到库里，否则用户会以为勾没导进来
-                    if let Err(e) = db::set_done(conn, task.id, true) {
+                    if let Err(e) = db::set_done(conn, task.id, true, "") {
                         push_failure(
                             &mut summary,
                             format!("第 {} 行：建好了但勾不上完成：{e}", d.line),

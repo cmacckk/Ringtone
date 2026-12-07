@@ -5,7 +5,7 @@
 //! - 所有日期字段一律 `YYYY-MM-DD` 文本（与 `tasks.day` 同格式），不做混排；
 //! - 迁移按 version 递增，可重复执行。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension, Result};
@@ -21,7 +21,7 @@ use crate::time::{self, now_ms};
 /// 最新 schema 版本。**只用于迁移后的自检**，不要拿它当某一步的版本号写进库：
 /// 它以前就是写入值，结果把版本号从 2 加到 3 之后，一个还没跑过 V2 的旧库会被记成
 /// “已升到 3”，而 V2/V3 一个都没执行。
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// 迁移清单：`(版本号, SQL)`。版本号写在这里，`migrate` 逐条比对执行。
 /// 加新版本时：往这里追加一行 + 改 `SCHEMA_VERSION`（忘了改会被下面的自检拦住）。
@@ -32,6 +32,9 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, MIGRATION_V4),
     (5, MIGRATION_V5),
     (6, MIGRATION_V6),
+    (7, MIGRATION_V7),
+    (8, MIGRATION_V8),
+    (9, MIGRATION_V9),
 ];
 
 /// v1 全量 schema。M1 只用 `tasks`，其余表给 M2（occurrences/push_jobs）和 M3（channels）预留。
@@ -104,7 +107,7 @@ CREATE INDEX idx_log_ts ON send_log(ts_ms);
 "#;
 
 const SELECT_TASK: &str = "SELECT id, title, body, day, due_at_ms, remind_offsets, \
-                            repeat_rule, notify_channels, star, done, created_ms, updated_ms FROM tasks";
+                            repeat_rule, notify_channels, star, done, done_note, created_ms, updated_ms FROM tasks";
 
 /// v2：`push_jobs` 补一个「这条提醒本身是不是补发」的标记。
 ///
@@ -140,6 +143,35 @@ ALTER TABLE tasks ADD COLUMN notify_channels TEXT;
 /// 所以最小实现就是一列布尔。`update` 的 SQL 故意不碰它：双击改个标题不该把星标弄丢。
 const MIGRATION_V6: &str = r#"
 ALTER TABLE tasks ADD COLUMN star INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// v7：删掉微信推送（WxPusher）渠道。
+///
+/// 只删 `channels` 表里的行：`push_jobs` 靠外键级联一起走，
+/// `send_log` 是历史记录，**保留**——用户还能看到「以前发过什么」。
+const MIGRATION_V7: &str = r#"DELETE FROM channels WHERE kind='wxpusher';"#;
+
+/// v8：完成结果（勾完成时填的那句话）。
+///
+/// 存两处是故意的：非重复任务写 `tasks.done_note`（一条任务一个结果），
+/// 重复任务写**当天那条 `occurrences.done_note`**（每天各记各的，不互相覆盖）。
+/// `list_by_day` 按任务类型取对应那一处，不存在「哪份才算」的歧义。
+const MIGRATION_V8: &str = r#"
+ALTER TABLE tasks       ADD COLUMN done_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE occurrences ADD COLUMN done_note TEXT;
+"#;
+
+/// v9：附件登记表。文件本体在工作区 `attachments/` 下，这里只存相对路径。
+const MIGRATION_V9: &str = r#"
+CREATE TABLE attachments (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id  INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  name     TEXT    NOT NULL,
+  rel_path TEXT    NOT NULL,
+  size     INTEGER NOT NULL DEFAULT 0,
+  added_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_att_task ON attachments(task_id);
 "#;
 
 /// v5：两个东西一起加。
@@ -224,6 +256,7 @@ fn row_to_task(row: &rusqlite::Row<'_>) -> Result<Task> {
         // （见 `tasks_on_day`），所以这里固定 false。
         repeated: false,
         done: row.get::<_, i64>("done")? != 0,
+        done_note: row.get("done_note")?,
         created_ms: row.get("created_ms")?,
         updated_ms: row.get("updated_ms")?,
     })
@@ -240,6 +273,7 @@ pub fn tasks_on_day(conn: &Connection, day: &str) -> Result<Vec<Task>> {
          ORDER BY (due_at_ms IS NULL) ASC, due_at_ms ASC, id ASC"
     );
     let finished = done_task_ids_on_day(conn, day)?;
+    let notes = done_notes_on_day(conn, day)?;
     let mut out: Vec<Task> = {
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![day], row_to_task)?;
@@ -287,6 +321,19 @@ pub fn tasks_on_day(conn: &Connection, day: &str) -> Result<Vec<Task>> {
         }
     }
 
+    // 完成结果的取值规则（单一来源，不猜）：
+    // - 当天有「完成本次」的实例且填了结果 → 用那一条；
+    // - 否则未完成的行清空（重复任务不能带出别的日子的结果）；
+    // - 已完成且没实例结果（整条任务完成的非重复任务）→ 用 tasks.done_note。
+    for t in &mut out {
+        if let Some(n) = notes.get(&t.id) {
+            t.done_note = n.clone();
+        } else if t.repeated {
+            // 展开行不能带出别的日子的结果
+            t.done_note.clear();
+        }
+    }
+
     out.sort_by(|a, b| {
         let ka = (a.due_at_ms.is_none(), a.due_at_ms.unwrap_or(0), a.id);
         let kb = (b.due_at_ms.is_none(), b.due_at_ms.unwrap_or(0), b.id);
@@ -298,6 +345,38 @@ pub fn tasks_on_day(conn: &Connection, day: &str) -> Result<Vec<Task>> {
 /// 列出某天全部任务（`tasks_on_day` 的旧名字，保留给既有调用方/测试）。
 pub fn list_by_day(conn: &Connection, day: &str) -> Result<Vec<Task>> {
     tasks_on_day(conn, day)
+}
+
+/// 这一天里各任务填的完成结果（同一任务有多条实例时取 `done_ms` 最新的一条）。
+fn done_notes_on_day(conn: &Connection, day: &str) -> Result<HashMap<i64, String>> {
+    let (Some(lo), Some(hi)) = (time::day_start_ms(day), next_day_start_ms(day)) else {
+        return Ok(HashMap::new());
+    };
+    // 不要求 done_ms 非空：取消勾选后结果仍留着，再勾回来时界面能预填。
+    let mut stmt = conn.prepare(
+        "SELECT task_id, done_note, done_ms FROM occurrences \
+          WHERE done_note IS NOT NULL AND done_note <> '' \
+          AND fire_at_ms >= ?1 AND fire_at_ms < ?2",
+    )?;
+    let rows = stmt.query_map(params![lo, hi], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+        ))
+    })?;
+    let mut latest: HashMap<i64, (i64, String)> = HashMap::new();
+    for row in rows {
+        let (task_id, note, done_ms) = row?;
+        let at = done_ms.unwrap_or(0);
+        match latest.get(&task_id) {
+            Some((prev, _)) if *prev >= at => {}
+            _ => {
+                latest.insert(task_id, (at, note));
+            }
+        }
+    }
+    Ok(latest.into_iter().map(|(k, (_, v))| (k, v)).collect())
 }
 
 /// 这一天里被勾成「完成本次」的任务 id。
@@ -403,6 +482,21 @@ pub fn setting_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
         params![key, value],
     )?;
     Ok(())
+}
+
+/// 「完成后必须填写结果」开关的键。
+pub const DONE_NOTE_REQUIRED_KEY: &str = "done.note_required";
+
+/// 勾完成时是不是必须填结果。缺省 `true`（用户明确要求默认必填）。
+pub fn done_note_required(conn: &Connection) -> Result<bool> {
+    Ok(setting_get(conn, DONE_NOTE_REQUIRED_KEY)?
+        .map(|v| v != "0")
+        .unwrap_or(true))
+}
+
+/// 改「必须填结果」开关。
+pub fn set_done_note_required(conn: &Connection, required: bool) -> Result<()> {
+    setting_set(conn, DONE_NOTE_REQUIRED_KEY, if required { "1" } else { "0" })
 }
 
 /// 删一个设置项（没存过也不报错）。
@@ -600,13 +694,20 @@ pub fn set_star(conn: &Connection, id: i64, star: bool) -> Result<usize> {
     Ok(affected)
 }
 
-pub fn set_done(conn: &Connection, id: i64, done: bool) -> Result<usize> {
-    let flag: i64 = if done { 1 } else { 0 };
+pub fn set_done(conn: &Connection, id: i64, done: bool, note: &str) -> Result<usize> {
     let ts = now_ms();
-    let affected = conn.execute(
-        "UPDATE tasks SET done = ?1, updated_ms = ?2 WHERE id = ?3",
-        params![flag, ts, id],
-    )?;
+    let affected = if done {
+        conn.execute(
+            "UPDATE tasks SET done = 1, done_note = ?1, updated_ms = ?2 WHERE id = ?3",
+            params![note, ts, id],
+        )?
+    } else {
+        // 取消完成**不碰** done_note：用户下次勾回来时要能预填上次写的结果。
+        conn.execute(
+            "UPDATE tasks SET done = 0, updated_ms = ?1 WHERE id = ?2",
+            params![ts, id],
+        )?
+    };
     if affected == 0 {
         return Ok(0);
     }
@@ -647,6 +748,7 @@ pub fn set_occurrence_done(
     task_id: i64,
     day: &str,
     done: bool,
+    note: &str,
 ) -> Result<usize> {
     let (Some(lo), Some(hi)) = (time::day_start_ms(day), next_day_start_ms(day)) else {
         return Ok(0);
@@ -666,10 +768,10 @@ pub fn set_occurrence_done(
     }
 
     let n = conn.execute(
-        "UPDATE occurrences SET done_ms = ?1, \
+        "UPDATE occurrences SET done_ms = COALESCE(done_ms, ?1), done_note = ?2, \
              state = CASE WHEN state IN ('pending','sending') THEN 'skipped' ELSE state END \
-         WHERE task_id = ?2 AND fire_at_ms >= ?3 AND fire_at_ms < ?4 AND done_ms IS NULL",
-        params![ts, task_id, lo, hi],
+         WHERE task_id = ?3 AND fire_at_ms >= ?4 AND fire_at_ms < ?5",
+        params![ts, note, task_id, lo, hi],
     )?;
     if n > 0 {
         return Ok(n);
@@ -691,9 +793,9 @@ pub fn set_occurrence_done(
         return Ok(0);
     };
     conn.execute(
-        "INSERT OR IGNORE INTO occurrences (task_id, fire_at_ms, state, done_ms) \
-         VALUES (?1, ?2, ?3, ?4)",
-        params![task_id, fire_at, OccurrenceState::Skipped.as_str(), ts],
+        "INSERT OR IGNORE INTO occurrences (task_id, fire_at_ms, state, done_ms, done_note) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![task_id, fire_at, OccurrenceState::Skipped.as_str(), ts, note],
     )?;
     Ok(1)
 }
@@ -701,6 +803,15 @@ pub fn set_occurrence_done(
 /// 停止重复：保留任务本身（还留在它自己那天），把规则清掉并清掉之后展开出来的实例。
 pub fn stop_repeat(conn: &Connection, id: i64) -> Result<usize> {
     let ts = now_ms();
+    // 停止重复后实例可能被重建，先把最近一条完成结果搬到任务行，否则历史结果会看不见。
+    conn.execute(
+        "UPDATE tasks SET done_note = COALESCE(\
+             (SELECT done_note FROM occurrences \
+               WHERE task_id = ?1 AND done_note IS NOT NULL AND done_note <> '' \
+               ORDER BY done_ms DESC LIMIT 1), done_note) \
+         WHERE id = ?1",
+        params![id],
+    )?;
     let affected = conn.execute(
         "UPDATE tasks SET repeat_rule = NULL, updated_ms = ?1 \
          WHERE id = ?2 AND repeat_rule IS NOT NULL",
@@ -1829,19 +1940,19 @@ mod tests {
         let conn = mem();
         let t = create(&conn, &input("任务", "2026-02-01", None)).expect("插入失败");
 
-        assert_eq!(set_done(&conn, t.id, true).expect("置为完成失败"), 1);
+        assert_eq!(set_done(&conn, t.id, true, "").expect("置为完成失败"), 1);
         assert!(
             get(&conn, t.id).expect("查询失败").expect("应当存在").done,
             "done 应当为 true"
         );
 
-        assert_eq!(set_done(&conn, t.id, false).expect("取消完成失败"), 1);
+        assert_eq!(set_done(&conn, t.id, false, "").expect("取消完成失败"), 1);
         assert!(
             !get(&conn, t.id).expect("查询失败").expect("应当存在").done,
             "done 应当为 false"
         );
         assert_eq!(
-            set_done(&conn, 99_999, true).expect("置为完成不应报错"),
+            set_done(&conn, 99_999, true, "").expect("置为完成不应报错"),
             0,
             "不存在的 id 应当返回 0 行"
         );
@@ -1985,7 +2096,7 @@ mod tests {
     fn ensure_skips_done_tasks_and_far_future() {
         let conn = mem();
         let done_id = task_at(&conn, "已完成", 3_600_000, "[0]");
-        set_done(&conn, done_id, true).expect("置完成失败");
+        set_done(&conn, done_id, true, "").expect("置完成失败");
         task_at(&conn, "太远了", 8 * 24 * 3_600_000, "[0]");
 
         let inserted = ensure_occurrences(&conn, now_ms()).expect("生成失败");
@@ -2121,14 +2232,14 @@ mod tests {
         let id = task_at(&conn, "任务", 3_600_000, "[0]");
         ensure_occurrences(&conn, now_ms()).expect("生成失败");
 
-        set_done(&conn, id, true).expect("置完成失败");
+        set_done(&conn, id, true, "").expect("置完成失败");
         assert_eq!(
             occurrence_states(&conn, id).expect("查询失败")[0].2,
             "skipped",
             "勾完成后未到点的实例应当作废"
         );
 
-        set_done(&conn, id, false).expect("取消完成失败");
+        set_done(&conn, id, false, "").expect("取消完成失败");
         assert_eq!(
             occurrence_states(&conn, id).expect("查询失败")[0].2,
             "pending",
@@ -2736,7 +2847,7 @@ mod tests {
         let second = create(&conn, &input("二", "2026-02-01", None)).expect("插入失败");
         create(&conn, &input("三", "2026-02-03", None)).expect("插入失败");
         create(&conn, &input("区间外", "2026-02-20", None)).expect("插入失败");
-        set_done(&conn, second.id, true).expect("置为完成失败");
+        set_done(&conn, second.id, true, "").expect("置为完成失败");
 
         let got = count_by_day(&conn, "2026-02-01", "2026-02-07").expect("统计失败");
         let flat: Vec<(String, i64, i64)> = got
@@ -2815,7 +2926,7 @@ mod tests {
             got.day
         );
 
-        set_done(&conn, soon.id, true).expect("置为完成失败");
+        set_done(&conn, soon.id, true, "").expect("置为完成失败");
         let after = next_reminder(&conn, now)
             .expect("查询失败")
             .expect("完成一条后应当还有另一条");
@@ -2824,14 +2935,14 @@ mod tests {
             "已完成的任务不该再被预告，实际 {after:?}"
         );
 
-        set_done(&conn, late.id, true).expect("置为完成失败");
+        set_done(&conn, late.id, true, "").expect("置为完成失败");
         assert!(
             next_reminder(&conn, now).expect("查询失败").is_none(),
             "全部完成后应当返回 None（前端据此显示「没有安排了」）"
         );
 
         // 已经过去的触发点不能再被预告，否则顶部会一直显示「已到点」
-        set_done(&conn, soon.id, false).expect("取消完成失败");
+        set_done(&conn, soon.id, false, "").expect("取消完成失败");
         assert!(
             next_reminder(&conn, now + 900_000)
                 .expect("查询失败")
@@ -3099,7 +3210,7 @@ mod tests {
         )
         .expect("插入失败");
 
-        set_done(&conn, t.id, true).expect("置为完成失败");
+        set_done(&conn, t.id, true, "").expect("置为完成失败");
         assert_eq!(
             ensure_occurrences(&conn, base).expect("生成失败"),
             0,
@@ -3132,7 +3243,7 @@ mod tests {
             .expect("读取失败")
         };
 
-        set_occurrence_done(&conn, t.id, &target, true).expect("勾选失败");
+        set_occurrence_done(&conn, t.id, &target, true, "").expect("勾选失败");
 
         let (done_ms, state) = state_of(&target);
         assert!(
@@ -3176,7 +3287,7 @@ mod tests {
         );
 
         // 取消勾选：那一格要还回来，而且因为还没到点，状态要回到 pending
-        set_occurrence_done(&conn, t.id, &target, false).expect("取消勾选失败");
+        set_occurrence_done(&conn, t.id, &target, false, "").expect("取消勾选失败");
         let (done_again, state_again) = state_of(&target);
         assert!(done_again.is_none(), "取消勾选后不该还留着完成时间");
         assert_eq!(
@@ -3253,7 +3364,7 @@ mod tests {
             "每天应当算 1 条未完成，实际 {days:?}"
         );
 
-        set_occurrence_done(&conn, t.id, &today, true).expect("勾选失败");
+        set_occurrence_done(&conn, t.id, &today, true, "").expect("勾选失败");
         let after = count_by_day(&conn, &day_offset(0), &day_offset(6)).expect("统计失败");
         assert_eq!(
             after[0].undone, 0,
@@ -3305,5 +3416,120 @@ mod tests {
             0,
             "本来就不是重复任务时应当返回 0（幂等，不重复改数据）"
         );
+    }
+
+    #[test]
+    fn schema_v7_removes_wxpusher_channels() {
+        // mem() 已经迁到 v9，所以这里直接验 v7 的 SQL 本身。
+        let conn = mem();
+        conn.execute(
+            "INSERT INTO channels (name, kind, enabled, priority, config_json)
+             VALUES ('微信推送','wxpusher',1,100,'{}'), ('钉钉','dingtalk',1,100,'{}')",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(MIGRATION_V7).expect("v7 执行失败");
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM channels WHERE kind='wxpusher'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0, "v7 必须清掉旧库里的微信渠道行");
+        let keep: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM channels WHERE kind='dingtalk'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(keep, 1, "v7 不能误删其它渠道");
+    }
+
+    #[test]
+    fn done_note_round_trips_on_task() {
+        let conn = mem();
+        let id = task_at(&conn, "写周报", 0, "[0]");
+        set_done(&conn, id, true, "写完了 3 页").expect("完成失败");
+        assert_eq!(get(&conn, id).unwrap().unwrap().done_note, "写完了 3 页");
+        set_done(&conn, id, false, "").expect("取消完成失败");
+        assert_eq!(
+            get(&conn, id).unwrap().unwrap().done_note,
+            "写完了 3 页",
+            "取消完成不能清掉结果，再次勾选要能预填"
+        );
+    }
+
+    #[test]
+    fn done_note_is_per_occurrence_day() {
+        let conn = mem();
+        let id = task_at(&conn, "每日巡检", 3_600_000, "[0]");
+        conn.execute(
+            "UPDATE tasks SET repeat_rule=?1 WHERE id=?2",
+            params![
+                r#"{"freq":"daily","interval":1,"byday":[],"until":null}"#,
+                id
+            ],
+        )
+        .unwrap();
+        let today = crate::time::today_local();
+        let yesterday = crate::time::shift_day(&today, -1).unwrap();
+        set_occurrence_done(&conn, id, &yesterday, true, "昨天正常").expect("昨天完成失败");
+        set_occurrence_done(&conn, id, &today, true, "今天有告警").expect("今天完成失败");
+        let y = list_by_day(&conn, &yesterday).unwrap();
+        let t = list_by_day(&conn, &today).unwrap();
+        assert_eq!(
+            y.iter().find(|x| x.id == id).unwrap().done_note,
+            "昨天正常"
+        );
+        assert_eq!(
+            t.iter().find(|x| x.id == id).unwrap().done_note,
+            "今天有告警",
+            "重复任务的结果必须按天独立，不能互相覆盖"
+        );
+    }
+
+    #[test]
+    fn stop_repeat_carries_latest_note_to_task_row() {
+        let conn = mem();
+        let id = task_at(&conn, "每周复盘", 3_600_000, "[0]");
+        conn.execute(
+            "UPDATE tasks SET repeat_rule=?1 WHERE id=?2",
+            params![
+                r#"{"freq":"weekly","interval":1,"byday":[1],"until":null}"#,
+                id
+            ],
+        )
+        .unwrap();
+        let today = crate::time::today_local();
+        set_occurrence_done(&conn, id, &today, true, "本周复盘完成").expect("完成失败");
+        stop_repeat(&conn, id).expect("停止重复失败");
+        assert_eq!(
+            get(&conn, id).unwrap().unwrap().done_note,
+            "本周复盘完成",
+            "停止重复后历史结果不能丢"
+        );
+    }
+
+    #[test]
+    fn done_note_required_defaults_true_and_persists() {
+        let conn = mem();
+        assert!(done_note_required(&conn).unwrap(), "默认必须必填");
+        set_done_note_required(&conn, false).unwrap();
+        assert!(!done_note_required(&conn).unwrap());
+    }
+
+    #[test]
+    fn attachments_table_has_task_index() {
+        let conn = mem();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_att_task'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "v9 必须给 attachments(task_id) 建索引");
     }
 }

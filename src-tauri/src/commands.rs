@@ -93,7 +93,7 @@ pub fn update_task(
 #[tauri::command]
 pub fn set_task_done(state: State<'_, AppState>, id: i64, done: bool) -> Result<(), String> {
     let conn = state.conn.lock().map_err(err)?;
-    let n = db::set_done(&conn, id, done).map_err(err)?;
+    let n = db::set_done(&conn, id, done, "").map_err(err)?;
     if n == 0 {
         return Err(format!("任务不存在：{id}"));
     }
@@ -131,7 +131,7 @@ pub fn set_occurrence_done(
 ) -> Result<(), String> {
     time::validate_day(&day)?;
     let conn = state.conn.lock().map_err(err)?;
-    db::set_occurrence_done(&conn, task_id, &day, done).map_err(err)?;
+    db::set_occurrence_done(&conn, task_id, &day, done, "").map_err(err)?;
     Ok(())
 }
 
