@@ -80,6 +80,13 @@
 - 右键菜单：新增「详细编辑…」，原「编辑（重复规则 / 提醒）」改为「快速改标题 / 时间」。
 - 标题栏齿轮上显示「全渠道失败」条数红点（原来的 hero 徽标随按钮一起挪走）。
 
+### Fixed
+
+- 打开附件不再经过 `cmd /C start`：改用 `rundll32 url.dll,FileProtocolHandler`，
+  文件名里带 `&` / `|` / `>` 也不会被当成命令分隔符二次解析。
+- 重复任务展开查询加了部分索引 `idx_tasks_repeat_open`（schema v10）：顶部三圆环一次刷新
+  要算日 + 周 + 月最多 39 天，之前每天都会全表扫一遍，现在走索引。
+
 ### Migration
 
 - schema **v7** 删除微信渠道行；**v8** 加 `tasks.done_note` / `occurrences.done_note`；

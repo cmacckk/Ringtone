@@ -21,7 +21,7 @@ use crate::time::{self, now_ms};
 /// 最新 schema 版本。**只用于迁移后的自检**，不要拿它当某一步的版本号写进库：
 /// 它以前就是写入值，结果把版本号从 2 加到 3 之后，一个还没跑过 V2 的旧库会被记成
 /// “已升到 3”，而 V2/V3 一个都没执行。
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// 迁移清单：`(版本号, SQL)`。版本号写在这里，`migrate` 逐条比对执行。
 /// 加新版本时：往这里追加一行 + 改 `SCHEMA_VERSION`（忘了改会被下面的自检拦住）。
@@ -35,6 +35,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (7, MIGRATION_V7),
     (8, MIGRATION_V8),
     (9, MIGRATION_V9),
+    (10, MIGRATION_V10),
 ];
 
 /// v1 全量 schema。M1 只用 `tasks`，其余表给 M2（occurrences/push_jobs）和 M3（channels）预留。
@@ -172,6 +173,16 @@ CREATE TABLE attachments (
   added_ms INTEGER NOT NULL
 );
 CREATE INDEX idx_att_task ON attachments(task_id);
+"#;
+
+/// v10：重复任务展开查询的部分索引。
+///
+/// `tasks_on_day` 每算一天都会扫一遍「day 早于今天、未完成、未隐藏、有重复规则」的任务；
+/// 顶部三圆环一次刷新要算日 + 周 + 月（最多 39 天），没有索引就是 39 次全表扫描。
+/// 部分索引只收这几类行，比整列索引更小、更快。
+const MIGRATION_V10: &str = r#"
+CREATE INDEX idx_tasks_repeat_open ON tasks(day)
+  WHERE repeat_rule IS NOT NULL AND done = 0 AND hidden = 0;
 "#;
 
 /// v5：两个东西一起加。
@@ -3766,5 +3777,30 @@ mod tests {
         let jan = progress_rings(&conn, "2027-01-01").unwrap();
         assert_eq!(jan.month.total, 1, "1 月环不能把 12 月算进来");
         assert_eq!(jan.week.total, 2, "同一周，周环数字应当一致");
+    }
+
+    #[test]
+    fn partial_index_covers_repeat_lookup() {
+        let conn = mem();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_tasks_repeat_open'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "v10 要建重复任务的部分索引");
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT id FROM tasks WHERE day < '2030-01-01' \
+                 AND done = 0 AND hidden = 0 AND repeat_rule IS NOT NULL AND repeat_rule <> ''",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("idx_tasks_repeat_open"),
+            "重复任务展开查询要走新索引，实际计划：{plan}"
+        );
     }
 }

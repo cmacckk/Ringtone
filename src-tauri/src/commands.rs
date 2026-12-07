@@ -1,6 +1,6 @@
 //! Tauri 命令层：薄封装，只做参数校验 + 错误转字符串。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rusqlite::Connection;
@@ -867,13 +867,28 @@ pub fn attachment_remove(state: State<'_, AppState>, id: i64) -> Result<(), Stri
     Ok(())
 }
 
+/// 「用默认程序打开」的命令行。
+///
+/// 不走 `cmd /C start`：文件名里的 `&` / `|` / `>` 会被 cmd 当命令分隔符二次解析，
+/// 一个附件名就能变成两条命令。`rundll32 url.dll,FileProtocolHandler` 直接调 ShellExecute，
+/// 参数按进程边界传，不经过 shell。
+pub(crate) fn open_with_default_argv(path: &Path) -> (&'static str, Vec<std::ffi::OsString>) {
+    (
+        "rundll32.exe",
+        vec![
+            std::ffi::OsString::from("url.dll,FileProtocolHandler"),
+            path.as_os_str().to_os_string(),
+        ],
+    )
+}
+
 /// 用系统默认程序打开附件。
 #[tauri::command]
 pub fn attachment_open(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let (abs, _) = attachment_path(&state, id)?;
-    std::process::Command::new("cmd")
-        .args(["/C", "start", ""])
-        .arg(&abs)
+    let (program, args) = open_with_default_argv(&abs);
+    std::process::Command::new(program)
+        .args(args)
         .spawn()
         .map_err(|e| format!("打开附件失败：{e}"))?;
     Ok(())
@@ -977,5 +992,15 @@ mod tests {
             super::validate_occurrence_result(0, false).is_ok(),
             "取消勾选 0 行不算错"
         );
+    }
+
+    #[test]
+    fn open_with_default_never_goes_through_cmd() {
+        // 文件名里带 `&`：走 cmd 会被拆成两条命令；这里必须原样作为单个参数传出去
+        let path = std::path::Path::new(r"C:\tmp\a&b.pdf");
+        let (program, args) = super::open_with_default_argv(path);
+        assert_eq!(program, "rundll32.exe", "不能再用 cmd /C start");
+        assert_eq!(args.len(), 2, "只有「dll,入口」和路径两个参数");
+        assert_eq!(args[1], std::ffi::OsString::from(r"C:\tmp\a&b.pdf"));
     }
 }

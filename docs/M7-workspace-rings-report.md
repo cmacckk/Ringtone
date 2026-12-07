@@ -40,3 +40,5 @@
 - 桌面端 `tauri-plugin-notification` 2.x 的 Rust 侧**没有**权限查询 / 请求 API（只有 JS 端），
   所以「通知能不能弹」按「上一次本地通知实际成败」记录（`notify.os_denied`），设置页只提示、不反复弹窗。
 - 附件目录名在首次上传时按标题固定，之后改标题不会重命名目录（避免已存路径失效）。
+- 打开附件走 `rundll32 url.dll,FileProtocolHandler`（不经 cmd），文件名含 shell 元字符也安全；
+  重复任务展开查询由部分索引 `idx_tasks_repeat_open` 支撑（schema v10）。
