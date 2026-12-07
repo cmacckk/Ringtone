@@ -21,6 +21,10 @@
   --accent-soft: rgba(76, 141, 255, 0.16);
   --danger: #ff5f56;
   --danger-soft: rgba(255, 95, 86, 0.14);
+  /* 悬停：亮色下不能"提亮"（会把按钮提成白色，文字直接看不见），所以用显式色值 */
+  --hover-bg: #26313f;
+  --accent-hover: #5f9bff;
+  --hover-danger: rgba(255, 95, 86, 0.22);
   --ok: #34c759;
   --ok-soft: rgba(52, 199, 89, 0.13);
   /* 周条上「这天有安排」的小圆点 */
@@ -56,6 +60,9 @@
   --accent-soft: rgba(47, 107, 255, 0.12);
   --danger: #e5483f;
   --danger-soft: rgba(229, 72, 63, 0.1);
+  --hover-bg: #e3e8f0;
+  --accent-hover: #1f5ef0;
+  --hover-danger: rgba(229, 72, 63, 0.16);
   --ok: #1a9c46;
   --ok-soft: rgba(26, 156, 70, 0.12);
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
@@ -77,6 +84,9 @@
     --accent-soft: rgba(47, 107, 255, 0.12);
     --danger: #e5483f;
     --danger-soft: rgba(229, 72, 63, 0.1);
+  --hover-bg: #e3e8f0;
+  --accent-hover: #1f5ef0;
+  --hover-danger: rgba(229, 72, 63, 0.16);
     --ok: #1a9c46;
     --ok-soft: rgba(26, 156, 70, 0.12);
     --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
@@ -138,6 +148,8 @@ textarea {
 input[type="text"],
 input[type="password"],
 input[type="time"],
+input[type="date"],
+textarea,
 select {
   background: var(--bg-soft);
   border: 1px solid var(--line);
@@ -152,6 +164,7 @@ input[type="time"] {
 }
 
 input:focus,
+textarea:focus,
 select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -171,8 +184,8 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: var(--card-2);
-  filter: brightness(1.1);
+  background: var(--hover-bg);
+  filter: none;
 }
 
 button:disabled {
@@ -185,8 +198,11 @@ button.primary {
   color: #fff;
 }
 
+/* 注意优先级：`button:hover` 比 `button.primary` 更"重"，不写这一条的话
+   悬停时主按钮的蓝底会被通用 hover 的灰底盖掉，白字直接消失。 */
 button.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--accent-hover);
+  filter: none;
 }
 
 button.ghost {
@@ -481,8 +497,8 @@ button.warn {
 }
 
 .alert:hover:not(:disabled) {
-  background: var(--danger-soft);
-  filter: brightness(1.05);
+  background: var(--hover-danger);
+  filter: none;
 }
 
 /* ---------- 任务卡片 ---------- */
@@ -664,8 +680,9 @@ button.warn {
 }
 
 .add-row:hover:not(:disabled) {
+  background: var(--hover-bg);
   color: var(--text);
-  filter: brightness(1.06);
+  filter: none;
 }
 
 .composer {
@@ -1307,8 +1324,8 @@ button.md.other {
 }
 
 button.md:hover:not(:disabled) {
-  background: var(--card-2);
-  filter: brightness(1.15);
+  background: var(--hover-bg);
+  filter: none;
   color: var(--text);
 }
 

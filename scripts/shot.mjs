@@ -159,6 +159,22 @@ if (evalExpr) {
 
 mkdirSync(outDir, { recursive: true });
 for (const theme of themes) {
+// --hover "选择器"：强制某个元素处于 :hover（CDP 的 forcePseudoState），
+// 用来检查悬停配色——合成的 mouseover 事件不会触发 CSS :hover。
+const hoverSel = opts.get("hover");
+if (hoverSel) {
+  await call("DOM.enable");
+  await call("CSS.enable");
+  const doc = await call("DOM.getDocument", { depth: -1 });
+  const q = await call("DOM.querySelector", { nodeId: doc.root.nodeId, selector: hoverSel });
+  if (!q.nodeId) {
+    console.error(`HOVER ${hoverSel} → NO_MATCH`);
+    process.exit(1);
+  }
+  await call("CSS.forcePseudoState", { nodeId: q.nodeId, forcedPseudoClasses: ["hover"] });
+  console.log(`HOVER ${hoverSel} → FORCED`);
+}
+
 // --ctx "选择器"：右键（弹出上下文菜单，用于截图）
 const ctxSel = opts.get("ctx");
 if (ctxSel) {
