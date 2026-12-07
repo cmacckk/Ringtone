@@ -178,7 +178,6 @@ pub fn run() {
             commands::list_channels,
             commands::save_feishu_channel,
             commands::save_dingtalk_channel,
-            commands::save_wxpusher_channel,
             commands::list_fonts,
             commands::set_channel_enabled,
             commands::set_channel_primary,

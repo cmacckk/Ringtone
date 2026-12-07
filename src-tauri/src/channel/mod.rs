@@ -1,7 +1,6 @@
 //! 推送渠道层。
 //!
-//! 已接：钉钉（自定义机器人 webhook + 加签）、飞书（自建应用 `tenant_access_token` + `im/v1/messages`）、
-//! WxPusher（微信推送，appToken + UID）。
+//! 已接：钉钉（自定义机器人 webhook + 加签）、飞书（自建应用 `tenant_access_token` + `im/v1/messages`）。
 //!
 //! 三条设计约束：
 //! 1. 发送是**阻塞**的 —— 调度线程本身就是 OS 线程，同步调用最直白；
@@ -13,7 +12,6 @@
 
 pub mod dingtalk;
 pub mod feishu;
-pub mod wxpusher;
 
 use chrono::{Local, TimeZone};
 
@@ -104,28 +102,16 @@ pub fn send_via(rec: &ChannelRecord, msg: &OutboundMessage) -> SendOutcome {
             let client = dingtalk::DingtalkClient::new(cfg, rec.secret.clone())?;
             client.send_text(&render_text(msg))
         }
-        wxpusher::KIND => {
-            let cfg = wxpusher::WxpusherConfig::from_json(&rec.channel.config_json)?;
-            let token = rec
-                .secret
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| SendError::config("WxPusher 渠道还没填 appToken"))?;
-            let client = wxpusher::WxpusherClient::new(cfg, token.to_string())?;
-            client.send_text(&msg.title, &render_text(msg))
-        }
         other => Err(SendError::config(format!("暂不支持的渠道类型：{other}"))),
     }
 }
 
 /// 各渠道的每分钟发送上限（官方文档值）。
-/// 钉钉：20 条/分（超了限流 10 分钟）；飞书 `im/v1/messages`：官方 1000/分、50/秒，这里取保守的 100；
-/// WxPusher：官方 QPS ≤ 1（单 UID 每天 ≤ 2000），取 10 条/分。
+/// 钉钉：20 条/分（超了限流 10 分钟）；飞书 `im/v1/messages`：官方 1000/分、50/秒，这里取保守的 100。
 pub fn per_minute_limit(kind: &str) -> i64 {
     match kind {
         dingtalk::KIND => dingtalk::PER_MINUTE_LIMIT,
         feishu::KIND => 100,
-        wxpusher::KIND => wxpusher::PER_MINUTE_LIMIT,
         _ => 60,
     }
 }
@@ -221,5 +207,14 @@ mod tests {
             crate::scheduler::MAX_NOTIFY_BODY_CHARS,
             body_line.chars().count()
         );
+    }
+
+    #[test]
+    fn wxpusher_is_gone() {
+        // 这个测试本身的源码也在 mod.rs 里，直接写拒绝的词会把测试自己刺中；
+        // 所以用 concat! 在编译期拼出待查字符串，源码里不会出现完整的词。
+        let src = include_str!("mod.rs");
+        assert!(!src.contains(concat!("mod ", "wxpusher")), "不能再声明模块");
+        assert!(!src.contains(concat!("wxpusher", "::")), "不能再调用它");
     }
 }
