@@ -93,6 +93,9 @@ pub fn run() {
                  清理上次中断 {stuck_occs} 条实例 / {stuck_jobs} 条作业（不补发）"
             );
 
+            // 系统通知：桌面端 tauri-plugin-notification 2.x 在 Rust 侧没有权限查询 API，
+            // 且 Windows 桌面恒为已授权。失败的信号以「本地通知实际发不出去」为准，
+            // 由 `deliver::log_os` 写进 `notify.os_denied`，设置页据此提示。
             app.manage(AppState {
                 conn: Mutex::new(conn),
             });
@@ -167,6 +170,7 @@ pub fn run() {
             commands::set_task_done,
             commands::done_note_required,
             commands::set_done_note_required,
+            commands::os_notify_state,
             commands::set_task_star,
             commands::set_occurrence_done,
             commands::stop_repeat,
@@ -279,16 +283,20 @@ fn tick_once(
     };
 
     for item in &claimed.due {
-        match deliver::enqueue(app, item) {
+        // 每次到点**无条件**先弹一次本机系统通知：渠道推送只是额外加一道。
+        // 只弹这一次——后面无论入队成功还是降级失败，都不会再弹。
+        let os = deliver::notify_os(app, item);
+        deliver::log_os(app, item, &os)?;
+        match deliver::enqueue(app, item, &os) {
             Ok(deliver::Enqueue::Queued { channel }) => println!(
                 "[ringtone] 已入队：{}（occ={} late={}）→ 「{channel}」",
                 item.title, item.occurrence_id, item.late
             ),
-            // 没有任何可用渠道：当场走本地通知（算送达，不是失败）
+            // 没有任何可用渠道：本机通知已送达，只需记状态
             Ok(deliver::Enqueue::Local(delivery)) => {
-                settle(app, item.occurrence_id, item.late, &delivery)?;
+                settle_occurrence(app, item.occurrence_id, item.late, delivery.ok)?;
                 println!(
-                    "[ringtone] 已通知（本地）：{}（occ={}）→ {}",
+                    "[ringtone] 已通知（本机）：{}（occ={}）→ {}",
                     item.title, item.occurrence_id, delivery.detail
                 );
             }
@@ -334,31 +342,23 @@ fn tick_once(
     Ok(())
 }
 
-/// 把一笔不在队列里的投递结果落库（目前只有「本地通知」这一种）
-fn settle(
+/// 把一笔不在队列里的投递结果落库（目前只有「本机通知」这一种）。
+///
+/// 日志已经由 `deliver::log_os` 写过，这里只改实例状态。
+fn settle_occurrence(
     app: &AppHandle,
     occurrence_id: i64,
     late: bool,
-    delivery: &deliver::Delivery,
+    ok: bool,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     let ts = time::now_ms();
-    if delivery.ok {
+    if ok {
         db::mark_sent(&conn, occurrence_id, ts, late).map_err(|e| e.to_string())?;
     } else {
         db::mark_skipped(&conn, occurrence_id).map_err(|e| e.to_string())?;
     }
-    db::log_event(
-        &conn,
-        ts,
-        delivery.channel_id,
-        Some(occurrence_id),
-        delivery.result,
-        delivery.http_code,
-        Some(&delivery.detail),
-    )
-    .map_err(|e| e.to_string())?;
     Ok(())
 }
 

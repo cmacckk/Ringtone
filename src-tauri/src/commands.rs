@@ -122,6 +122,21 @@ pub fn set_done_note_required(state: State<'_, AppState>, required: bool) -> Res
     db::set_done_note_required(&conn, required).map_err(err)
 }
 
+/// 系统通知现在能不能用：`"ok"` / `"failed"` / `"unknown"`。
+///
+/// 桌面端没有可查询的权限 API，所以用「上一次本地通知实际有没有弹出去」当信号，
+/// 由 `deliver::log_os` 在每次到点时写入。
+#[tauri::command]
+pub fn os_notify_state(state: State<'_, AppState>) -> Result<String, String> {
+    let conn = state.conn.lock().map_err(err)?;
+    let v = db::setting_get(&conn, "notify.os_denied").map_err(err)?;
+    Ok(match v.as_deref() {
+        Some("1") => "failed".to_string(),
+        Some(_) => "ok".to_string(),
+        None => "unknown".to_string(),
+    })
+}
+
 /// 结果必填的统一校验（命令层先拦一道，前端正常路径会在弹框里拦住）。
 ///
 /// 只看「标记完成」这一刻：取消完成不该被拦，关掉必填后也不该被拦。

@@ -1524,7 +1524,6 @@ pub fn log_count(conn: &Connection, result: &str) -> Result<i64> {
 pub struct JobItem {
     pub job_id: i64,
     pub occurrence_id: i64,
-    pub task_id: i64,
     pub title: String,
     pub body: String,
     pub fire_at_ms: i64,
@@ -1651,7 +1650,7 @@ pub fn tried_channels(conn: &Connection, occurrence_id: i64) -> Result<Vec<i64>>
 /// 到点该做的作业：`pending` 且 `next_retry_ms` 已到（或还没设）。
 pub fn due_jobs(conn: &Connection, now_ms: i64) -> Result<Vec<JobItem>> {
     let mut stmt = conn.prepare(
-        "SELECT j.id, j.occurrence_id, o.task_id, t.title, t.body, o.fire_at_ms, j.late, j.attempts, \
+        "SELECT j.id, j.occurrence_id, t.title, t.body, o.fire_at_ms, j.late, j.attempts, \
                 c.id, c.name, c.kind, c.enabled, c.priority, c.config_json, c.credential_enc \
          FROM push_jobs j \
          JOIN occurrences o ON o.id = j.occurrence_id \
@@ -1662,24 +1661,23 @@ pub fn due_jobs(conn: &Connection, now_ms: i64) -> Result<Vec<JobItem>> {
          ORDER BY j.next_retry_ms ASC, j.id ASC",
     )?;
     let it = stmt.query_map(params![now_ms], |r| {
-        let blob: Option<Vec<u8>> = r.get(14)?;
+        let blob: Option<Vec<u8>> = r.get(13)?;
         Ok(JobItem {
             job_id: r.get(0)?,
             occurrence_id: r.get(1)?,
-            task_id: r.get(2)?,
-            title: r.get(3)?,
-            body: r.get(4)?,
-            fire_at_ms: r.get(5)?,
-            late: r.get::<_, i64>(6)? != 0,
-            attempts: r.get(7)?,
+            title: r.get(2)?,
+            body: r.get(3)?,
+            fire_at_ms: r.get(4)?,
+            late: r.get::<_, i64>(5)? != 0,
+            attempts: r.get(6)?,
             channel: ChannelRecord {
                 channel: Channel {
-                    id: r.get(8)?,
-                    name: r.get(9)?,
-                    kind: r.get(10)?,
-                    enabled: r.get::<_, i64>(11)? != 0,
-                    priority: r.get(12)?,
-                    config_json: r.get(13)?,
+                    id: r.get(7)?,
+                    name: r.get(8)?,
+                    kind: r.get(9)?,
+                    enabled: r.get::<_, i64>(10)? != 0,
+                    priority: r.get(11)?,
+                    config_json: r.get(12)?,
                     secret_set: blob.is_some(),
                     quota_today: None,
                 },

@@ -97,37 +97,57 @@ pub struct Delivery {
     pub detail: String,
 }
 
+/// 把「本机系统通知」的结果组装成 `Delivery`。
+///
+/// 单独抽出来是为了可测：真正的弹通知要 `AppHandle`，但结果映射不需要。
+/// `prefix` 只进 `detail`（区分「本机通知」与其它来源）。
+pub(crate) fn delivery_from_os(
+    late: bool,
+    res: Result<(), String>,
+    prefix: &str,
+) -> Delivery {
+    match res {
+        Ok(()) => Delivery {
+            ok: true,
+            result: if late { "late_sent" } else { "sent" },
+            channel_id: None,
+            http_code: None,
+            detail: format!("{prefix}：已弹系统通知"),
+        },
+        Err(e) => Delivery {
+            ok: false,
+            result: "failed",
+            channel_id: None,
+            http_code: None,
+            detail: format!("{prefix}失败：{e}"),
+        },
+    }
+}
+
 /// 入队的结果
 #[derive(Debug, Clone)]
 pub enum Enqueue {
     /// 已排进队列，等 `pump` 去发
     Queued { channel: String },
-    /// 根本没有可用渠道，当场走本地通知（这是「送达」而不是「失败」）
+    /// 根本没有可用渠道（本机通知已经在 `tick_once` 里弹过了）
     Local(Delivery),
 }
 
 /// 一条到点提醒进入投递队列：只给**优先级最高**的渠道入队，
 /// 后面要不要降级由 `pump` 按上表决定。
-pub fn enqueue(app: &AppHandle, item: &DueItem) -> Result<Enqueue, String> {
+///
+/// `os` 是本轮已经弹过的那次本机通知结果：没配渠道时直接拿它当投递结果，
+/// **不会**再弹一次（用户需求是「每次都弹」，不是「弹两遍」）。
+pub fn enqueue(app: &AppHandle, item: &DueItem, os: &Delivery) -> Result<Enqueue, String> {
     // 只捡「这条任务允许的渠道」：任务没勾渠道时就是全部启用渠道（上线前的老行为）。
-    // 顺便把全部启用渠道也取出来，单纯为了区分「一个渠道都没配」和
-    // 「任务勾的渠道现在都没启用」这两种走本地通知的原因。
-    let (channels, configured) = {
+    let channels = {
         let state = app.state::<AppState>();
         let conn = state.conn.lock().map_err(|e| e.to_string())?;
-        let allowed =
-            db::channels_for_occurrence(&conn, item.occurrence_id).map_err(|e| e.to_string())?;
-        let all = db::enabled_channels(&conn).map_err(|e| e.to_string())?;
-        (allowed, all)
+        db::channels_for_occurrence(&conn, item.occurrence_id).map_err(|e| e.to_string())?
     };
 
     let Some(first) = channels.first() else {
-        let why = if configured.is_empty() {
-            "未配置推送渠道，走本地通知"
-        } else {
-            "这条任务限定的渠道当前没启用，走本地通知"
-        };
-        return Ok(Enqueue::Local(local_delivery(app, item, None, why)));
+        return Ok(Enqueue::Local(os.clone()));
     };
 
     let state = app.state::<AppState>();
@@ -357,7 +377,10 @@ fn send_one(
     }
 }
 
-/// 所有渠道都失败：本地通知兜底 + 红点计数 + 如实记账
+/// 所有渠道都失败：红点计数 + 如实记账。
+///
+/// 本机通知在 `tick_once` 里**已经弹过**了，所以这里不再弹：
+/// 到点那一刻用户已经收到系统通知，渠道只是额外推送。
 fn exhaust(
     app: &AppHandle,
     job: &JobItem,
@@ -365,96 +388,49 @@ fn exhaust(
     retry: &str,
     ts: i64,
 ) -> Result<Outcome, String> {
-    let detail = format!("全渠道失败，最后一条：{retry}：{err}");
-    // 先如实记一条「**这个渠道**失败了」。降级路径（还有下一个渠道可试）已经逐条写过，
-    // 但这条路径（没有下一个渠道可降 —— 就是用户「只勾一个渠道」的情形）以前直接跳过，
-    // 于是「发送记录」里只有一条不挂渠道的本地兜底行，看不出是哪个渠道、因为什么失败。
-    // 锁要用小块包住：下面的本地兜底还会再拿一次同一把锁（Mutex 不可重入，重叠就死锁）。
-    {
-        let state = app.state::<AppState>();
-        let conn = state.conn.lock().map_err(|e| e.to_string())?;
-        db::log_event(
-            &conn,
-            ts,
-            Some(job.channel.channel.id),
-            Some(job.occurrence_id),
-            "failed",
-            err.http_code,
-            Some(&format!("{retry}：{err}；没有可降级的渠道")),
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let delivery = local_delivery(app, &due_of(job), Some(job.channel.channel.id), &detail);
+    let detail = format!("全渠道失败，最后一条：{retry}：{err}；本机通知已在到点时送达");
     FAILURES.fetch_add(1, Ordering::Relaxed);
-    if delivery.ok {
-        eprintln!(
-            "[ringtone] 全渠道失败，已用本地通知兜底：{}（{}）",
-            job.title, err
-        );
-    } else {
-        eprintln!(
-            "[ringtone] 全渠道失败且本地通知也失败：{}（{}）",
-            job.title, err
-        );
-    }
-    // 注意：这里 channel_id 传 None —— 这一行记的是「本地兜底」这个动作本身；
-    // 那个失败渠道自己的记录在函数开头已经写过一条了。
+    eprintln!("[ringtone] 全渠道失败（本机通知已送达）：{}（{}）", job.title, err);
     let state = app.state::<AppState>();
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    if delivery.ok {
-        db::mark_sent(&conn, job.occurrence_id, ts, job.late).map_err(|e| e.to_string())?;
-    } else {
-        db::mark_skipped(&conn, job.occurrence_id).map_err(|e| e.to_string())?;
-    }
+    // 本机通知已经送达，所以这条实例算「已提醒」；渠道失败只体现在红点与日志里。
+    db::mark_sent(&conn, job.occurrence_id, ts, job.late).map_err(|e| e.to_string())?;
     db::log_event(
         &conn,
         ts,
         None,
         Some(job.occurrence_id),
-        delivery.result,
+        if job.late { "late_sent" } else { "sent" },
         None,
-        Some(&delivery.detail),
+        Some(&detail),
     )
     .map_err(|e| e.to_string())?;
     Ok(Outcome::Exhausted)
 }
 
-/// 把作业还原成一条 `DueItem`（本地兜底只需要这几个字段）
-fn due_of(job: &JobItem) -> DueItem {
-    DueItem {
-        occurrence_id: job.occurrence_id,
-        task_id: job.task_id,
-        title: job.title.clone(),
-        body: job.body.clone(),
-        day: String::new(),
-        fire_at_ms: job.fire_at_ms,
-        late: job.late,
-    }
+/// 发本地系统通知（每次到点都发，不再只是渠道失败后的兜底）
+pub fn notify_os(app: &AppHandle, item: &DueItem) -> Delivery {
+    let res = notify_local(app, &item.title, &scheduler::notify_body(&item.body));
+    delivery_from_os(item.late, res, "本机通知")
 }
 
-/// 走本地系统通知，并按结果组装 `Delivery`
-fn local_delivery(
-    app: &AppHandle,
-    item: &DueItem,
-    channel_id: Option<i64>,
-    prefix: &str,
-) -> Delivery {
-    match notify_local(app, &item.title, &scheduler::notify_body(&item.body)) {
-        Ok(()) => Delivery {
-            ok: true,
-            result: if item.late { "late_sent" } else { "sent" },
-            channel_id,
-            http_code: None,
-            detail: format!("{prefix}；已用本地通知兜底"),
-        },
-        Err(e) => Delivery {
-            ok: false,
-            result: "failed",
-            channel_id,
-            http_code: None,
-            detail: format!("{prefix}；本地通知也失败：{e}"),
-        },
-    }
+/// 把本机通知结果写进 `send_log`（`channel_id = NULL`），并把「能不能弹」记进设置，
+/// 供设置页提示（不反复弹窗）。
+pub fn log_os(app: &AppHandle, item: &DueItem, d: &Delivery) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::log_event(
+        &conn,
+        crate::time::now_ms(),
+        None,
+        Some(item.occurrence_id),
+        d.result,
+        None,
+        Some(&d.detail),
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = db::setting_set(&conn, "notify.os_denied", if d.ok { "0" } else { "1" });
+    Ok(())
 }
 
 /// 发本地系统通知（没配渠道时的主路径，配了渠道时的兜底路径）
@@ -564,5 +540,17 @@ mod tests {
         assert_eq!(failure_count(), 3, "累计应为 3");
         clear_failures();
         assert_eq!(failure_count(), 0, "再次清零后应为 0");
+    }
+
+    #[test]
+    fn delivery_from_os_marks_late_and_failure() {
+        let ok = delivery_from_os(true, Ok(()), "本机通知");
+        assert!(ok.ok);
+        assert_eq!(ok.result, "late_sent", "迟到的本地通知记 late_sent");
+        assert_eq!(ok.channel_id, None);
+        let bad = delivery_from_os(false, Err("没权限".into()), "本机通知");
+        assert!(!bad.ok);
+        assert_eq!(bad.result, "failed");
+        assert!(bad.detail.contains("没权限"), "失败原因要带出来：{}", bad.detail);
     }
 }
