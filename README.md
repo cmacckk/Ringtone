@@ -12,7 +12,7 @@
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev)
 [![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.3.0-blue?style=flat-square)](https://github.com/cmacckk/Ringtone/releases)
-[![测试](https://img.shields.io/badge/cargo%20test-168%20passed-34c759?style=flat-square)](https://github.com/cmacckk/Ringtone)
+[![测试](https://img.shields.io/badge/cargo%20test-175%20passed-34c759?style=flat-square)](https://github.com/cmacckk/Ringtone)
 
 </div>
 
@@ -115,15 +115,11 @@
 
 **安装包（Windows 10 1803+ / Windows 11）**
 
-> `v0.3.0` 的安装包**已经打好**（`src-tauri/target/release/bundle/nsis/Ringtone_0.3.0_x64-setup.exe`，
-> 4.71 MiB，SHA256 `80ae6541a760edc59519a792a0c591be137e8a2f9cc162d2feee597b6e5aa07f`），
-> 但**还没发 release**，下面的下载链接仍是 `v0.2.0` 的。
-
-**[⬇ 下载 Ringtone_0.2.0_x64-setup.exe](https://github.com/cmacckk/Ringtone/releases/download/v0.2.0/Ringtone_0.2.0_x64-setup.exe)** · [releases 页面](https://github.com/cmacckk/Ringtone/releases)
+**[⬇ 下载 Ringtone_0.3.0_x64-setup.exe](https://github.com/cmacckk/Ringtone/releases/download/v0.3.0/Ringtone_0.3.0_x64-setup.exe)** · [releases 页面](https://github.com/cmacckk/Ringtone/releases)
 
 ```text
-Ringtone_0.2.0_x64-setup.exe        4.67 MiB（NSIS，当前用户安装，不需要管理员）
-SHA256  0dcaa5c1b78478685cc096545daa54d96b1a4e5b71ab919a6c0e9361415968b7
+Ringtone_0.3.0_x64-setup.exe        4.71 MiB（NSIS，当前用户安装，不需要管理员）
+SHA256  80ae6541a760edc59519a792a0c591be137e8a2f9cc162d2feee597b6e5aa07f
 ```
 
 - 依赖 **WebView2**：Win11 与较新的 Win10 自带；没有的话装一次微软的 Evergreen Runtime 即可。
