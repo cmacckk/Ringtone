@@ -115,8 +115,9 @@
 
 **安装包（Windows 10 1803+ / Windows 11）**
 
-> `v0.3.0` 的源码已经就绪（`pnpm tauri build` 可出包），但**安装包还没打、也还没发 release**；
-> 下面链接与哈希仍是 `v0.2.0` 的。想现在用新版就直接从源码跑（见下）。
+> `v0.3.0` 的安装包**已经打好**（`src-tauri/target/release/bundle/nsis/Ringtone_0.3.0_x64-setup.exe`，
+> 4.71 MiB，SHA256 `80ae6541a760edc59519a792a0c591be137e8a2f9cc162d2feee597b6e5aa07f`），
+> 但**还没发 release**，下面的下载链接仍是 `v0.2.0` 的。
 
 **[⬇ 下载 Ringtone_0.2.0_x64-setup.exe](https://github.com/cmacckk/Ringtone/releases/download/v0.2.0/Ringtone_0.2.0_x64-setup.exe)** · [releases 页面](https://github.com/cmacckk/Ringtone/releases)
 
